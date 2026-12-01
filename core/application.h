@@ -1,8 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
-#include "bootstrap.h"
 #include "context.h"
 #include "worker_thread.h"
 #include "logger.h"
@@ -36,6 +36,13 @@ namespace lemon
     class application
     {
         private:
+            /**
+             * Tracks how many application instances are currently running.
+             * When the last active application finishes, the parked main
+             * thread (if any) is released so that the process can exit.
+             */
+            inline static std::atomic<int> active_applications { 0 };
+
             /**
              * This function will hang until the application dies.  It is the
              * primary application loop which invokes rendering, updates, and
@@ -78,7 +85,20 @@ namespace lemon
             logger log { "Application" };
 
         public:
+            /**
+             * Worker thread for queuing and executing tasks on the main
+             * thread.  The main thread parks its execution inside this
+             * worker thread, servicing operations (such as windowing tasks)
+             * which must run on the main thread.  The parked main thread is
+             * released once the last active application finishes.
+             *
+             * @brief Worker thread which owns the parked main thread.
+             */
+            static worker_thread main_thread;
+
             application(std::shared_ptr<extension> ext);
+
+            virtual ~application();
 
             virtual void setup()
             { }

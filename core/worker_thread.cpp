@@ -59,7 +59,7 @@ namespace lemon
 
         thread_id.store(std::this_thread::get_id());
 
-        while (is_parked.load())
+        while (true)
         {
             std::shared_ptr<std::function<void()>> task = nullptr;
 
@@ -72,8 +72,12 @@ namespace lemon
                 while (execution_queue.size() == 0 && is_parked.load())
                     wake_cv.wait(lock);
 
-                if (is_parked.load())
+                // Service any remaining tasks (even once unparked) so that
+                // no calling thread is left waiting on a dropped task
+                if (execution_queue.size() > 0)
                     task = execution_queue.poll();
+                else if (!is_parked.load())
+                    break;
             }
 
             if (task != nullptr)

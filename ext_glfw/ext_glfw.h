@@ -6,7 +6,7 @@
 
 #include "core/context.h"
 #include "core/logger.h"
-#include "core/bootstrap.h"
+#include "core/application.h"
 
 namespace lemon
 {

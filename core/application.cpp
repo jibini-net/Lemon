@@ -105,15 +105,20 @@ namespace lemon
         this->destroy();
         this->app_context.reset();
 
-        // The application context is gone, so there is nothing left to render
-        // or poll for; release the parked main thread so that the process can
-        // exit once it unwinds from main
-        lemon::main_thread.unpark();
+        // This application is no longer active; if it was the last running
+        // application, release the parked main thread so that the process
+        // can exit once it unwinds from main
+        if (active_applications.fetch_sub(1) == 1)
+        {
+            log.debug("Last active application has closed; releasing main thread");
+            main_thread.unpark();
+        }
     }
 
     application::application(std::shared_ptr<extension> ext)
     {
         this->ext = ext;
+        this->active_applications.fetch_add(1);
 
         // Start the application on the dedicated thread
         log.debug("Starting application on dedicated thread");
@@ -123,4 +128,7 @@ namespace lemon
             this->start();
         });
     }
+
+    application::~application()
+    { }
 }

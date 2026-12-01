@@ -11,7 +11,7 @@ namespace lemon
 
         // GLFW operations must be executed on the main thread
         // Operation will hang until executed
-        main_thread.execute_wait([&]()
+        application::main_thread.execute_wait([&]()
         {
             // Initialize if this is the first/only context
             if (glfw_context::context_count.fetch_add(1) == 0)
@@ -26,7 +26,7 @@ namespace lemon
                 {
                     while (context_count > 0)
                     {
-                        main_thread.execute_wait(::glfwPollEvents);
+                        application::main_thread.execute_wait(::glfwPollEvents);
                         std::this_thread::sleep_for(std::chrono::milliseconds(2));
                     }
                 });
@@ -38,7 +38,7 @@ namespace lemon
     {
         // GLFW operations must be executed on the main thread
         // Operation will hang until executed
-        main_thread.execute_wait([&]()
+        application::main_thread.execute_wait([&]()
         {
             // Terminate if this is the last/only context
             if (glfw_context::context_count.fetch_sub(1) == 1)

@@ -23,7 +23,7 @@ namespace lemon
             + ")");
 
         // GLFW window must be created on main thread
-        main_thread.execute_wait([&]()
+        application::main_thread.execute_wait([&]()
         {
             glfwDefaultWindowHints();
             // Set the context version
@@ -73,7 +73,7 @@ namespace lemon
 
         // GLFW windows must be destroyed on the main thread
         auto window_handle = this->window_handle;
-        main_thread.execute_wait([=]()
+        application::main_thread.execute_wait([=]()
         {
             glfwDestroyWindow(window_handle);
         });

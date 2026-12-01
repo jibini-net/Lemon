@@ -21,8 +21,12 @@
 
 namespace lemon
 {
-    // Define bootstrapped primary workers
-    worker_thread main_thread(false);
+    // Define bootstrapped primary workers.  The main thread worker is owned
+    // by the application class but defined here (ahead of the primary pool)
+    // so that its destruction order relative to the pool is deterministic;
+    // it parks a thread started outside this translation unit, and is
+    // released by the application once its last instance terminates
+    worker_thread application::main_thread(false);
     worker_pool primary_pool;
 
     std::mutex blocks_mut;
@@ -310,10 +314,10 @@ int main()
     log.info("                 \033[1;31mLemon\033[0m created by \033[1;31mZach Goethel");
     log.info("\033[1;33m===============================================================");
 
-    lemon::main_thread.execute([]()
+    lemon::application::main_thread.execute([]()
     {
         static lemon::bootstrap app;
     });
 
-    lemon::main_thread.park();
+    lemon::application::main_thread.park();
 }
