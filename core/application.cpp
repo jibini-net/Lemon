@@ -17,6 +17,14 @@ typedef std::chrono::nanoseconds nano;
 
 namespace lemon
 {
+    // The application-owned worker thread which manages the parked main
+    // thread.  Nothing references the main thread once the last application
+    // runtime has terminated (all windowing teardown is serviced by the
+    // parked main thread itself before it is released), so the static
+    // destruction order of this instance relative to other globals in the
+    // process is not observable
+    worker_thread application::main_thread(false);
+
     void application::start()
     {
         this->app_context = ext->create_context();
