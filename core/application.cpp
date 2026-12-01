@@ -104,6 +104,11 @@ namespace lemon
         this->log.debug("App context has died on current thread");
         this->destroy();
         this->app_context.reset();
+
+        // The application context is gone, so there is nothing left to render
+        // or poll for; release the parked main thread so that the process can
+        // exit once it unwinds from main
+        lemon::main_thread.unpark();
     }
 
     application::application(std::shared_ptr<extension> ext)

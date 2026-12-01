@@ -148,7 +148,12 @@ namespace lemon
                 return this->len;
             }
 
-            void consume(std::function<void(T)> consumer)
+            /**
+             * @brief Drains the queue, invoking the provided callable with
+             *      each element in queue order.
+             */
+            template <typename C>
+            void consume(C&& consumer)
             {
                 std::lock_guard<std::mutex> lock(this->mutex);
 

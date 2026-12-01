@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "bootstrap.h"
 #include "context.h"
 #include "worker_thread.h"
 #include "logger.h"

@@ -208,13 +208,27 @@ namespace lemon
                         }
                     });
 
+                    size_t num_blocks;
+                    {
+                        std::lock_guard<std::mutex> lock(blocks_mut);
+                        num_blocks = blocks->size();
+                    }
+
+                    // The first block is allocated lazily, so all vertices
+                    // after the (size - 1)th block are in the final partial
+                    // block; guard against underflow when no blocks exist
+                    size_t total_vertices =
+                        (num_blocks > 0 ? (num_blocks - 1) * MESH_BLOCK_SIZE : 0) + i;
+
                     log.info("Mesh loaded with "
-                        + std::to_string((blocks->size() - 1) * MESH_BLOCK_SIZE + i)
+                        + std::to_string(total_vertices)
                         + " vertices ("
-                        + std::to_string(blocks->size())
+                        + std::to_string(num_blocks)
                         + " allocated blocks)");
 
-                    if (!blocks->empty())
+                    // i > 0 protects against pushing an unfilled block
+                    // holding zero vertices when the model was empty
+                    if (i > 0)
                     {
                         current->num_vertices = i;
 

@@ -1,13 +1,14 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <future>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 
-#include "sem_polyfill.h"
 #include "logger.h"
 #include "deque.h"
 
@@ -52,7 +53,7 @@ namespace lemon
         /**
          * @brief Stores which thread on which this worker is operating.
          */
-        std::thread::id thread_id;
+        std::atomic<std::thread::id> thread_id;
 
         /**
          * Indicates whether this worker thread is running on a parked thread.
@@ -65,9 +66,12 @@ namespace lemon
         std::atomic<bool> is_parked { false };
 
         /**
-         * @brief Semaphore for adding and acquiring tasks in the queue.
+         * Synchronization object used to wake the parked thread when tasks are
+         * queued or the park is released.  Waiting while holding the associated
+         * mutex guarantees that no enqueued task can ever be missed.
          */
-        std::counting_semaphore<512> semaphore { 0 };
+        std::mutex wake_mutex;
+        std::condition_variable wake_cv;
 
         /**
          * @brief The spawned thread, if create_thread was true.
@@ -123,12 +127,22 @@ namespace lemon
          * When the queue is empty, this function will wait until a new task is
          * added.  The thread will then unblock to execute the task.
          *
-         * The internal queue implementation may not be thread-safe, so access
-         * to it must be synchronized during adding and execution.
+         * This function returns once unpark() has been called and all already-
+         * queued tasks have been serviced.
          *
          * @brief Function which sits and waits on the worker thread.
          */
         void park();
+
+        /**
+         * Signals a parked thread to stop parking and return from the park
+         * function once it has finished servicing any already-queued tasks.
+         * This is safe to call from any thread, whether or not the worker
+         * thread created the parked thread itself.
+         *
+         * @brief Releases a parked thread so that park() will return.
+         */
+        void unpark();
 
         /**
          * Adds the provided function to the worker thread's execution queue.
