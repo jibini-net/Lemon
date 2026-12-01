@@ -53,6 +53,12 @@ namespace lemon
         
         public:
             /**
+             * @brief Destructor allowing safe deletion through a base-class
+             *      pointer to this polymorphic class.
+             */
+            virtual ~context() = default;
+
+            /**
              * Enqueues a context-related task to be performed on the context's
              * dedicated thread.  This method's implementation must be thread-
              * safe (such that multiple threads may enqueue tasks for execution
@@ -72,9 +78,7 @@ namespace lemon
              *      the context's dedicated thread.
              * @param wait Whether or not the call should hang until complete.
              */
-            virtual ~context() = default;
-
-        void perform(std::function<void()> task, bool wait = false);
+            void perform(std::function<void()> task, bool wait = false);
 
             /**
              * @brief Updates the context, swaps the framebuffer, and polls input.

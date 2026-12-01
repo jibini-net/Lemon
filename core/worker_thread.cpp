@@ -83,6 +83,8 @@ namespace lemon
             l.release();
         });
         execute_impl(wrapper);
+
+        l.acquire();
     }
 
     worker_pool::worker_pool(int num_workers)

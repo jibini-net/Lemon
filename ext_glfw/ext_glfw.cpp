@@ -19,7 +19,7 @@ namespace lemon
                 // Attempt to initialize GLFW library
                 if (!glfwInit())
                     throw std::runtime_error("Could not initialize GLFW windowing library");
-                
+
                 this->log.info("Initialized global GLFW context");
 
                 polling.execute([&]()

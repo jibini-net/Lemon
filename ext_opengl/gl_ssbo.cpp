@@ -77,7 +77,7 @@ namespace lemon
         {
             glBindBuffer(buffer_type, pointer);
             glBufferData(buffer_type, size, data, buffer_usage);
-        });
+        }, true);
     }
 
     void gl_ssbo::bind_base()

@@ -64,7 +64,7 @@ namespace lemon
 
             glEnable(GL_DEBUG_OUTPUT);
             glDebugMessageCallback(_gl_message_callback, 0);
-        });
+        }, true);
     }
 
     gl_context::~gl_context()
