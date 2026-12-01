@@ -151,6 +151,15 @@ namespace lemon
                         if (term == scan)
                             return false;
                         scan = term;
+
+                        // Reject references out of range for the position
+                        // array: a negative index below -(size) or a value
+                        // which does not fit an int (such as LONG_MAX from
+                        // strtol saturation) would wrap through the unsigned
+                        // arithmetic below into a valid-looking, incorrect
+                        // index
+                        if (v > (long)vertices.size() || v < -(long)vertices.size())
+                            return false;
                         pos_index = v < 0 ? (int)(vertices.size() + v) : (int)(v - 1);
 
                         if (scan < end && *scan == '/')
@@ -172,9 +181,16 @@ namespace lemon
                                 if (term != scan)
                                 {
                                     scan = term;
-                                    norm_index = n < 0
-                                        ? (int)(vertex_normals.size() + n)
-                                        : (int)(n - 1);
+
+                                    // Same range guard as the position index;
+                                    // an invalid normal simply falls back to
+                                    // the "no normal provided" value
+                                    if (n > (long)vertex_normals.size() || n < -(long)vertex_normals.size())
+                                        norm_index = -1;
+                                    else
+                                        norm_index = n < 0
+                                            ? (int)(vertex_normals.size() + n)
+                                            : (int)(n - 1);
                                 }
                             }
                         }

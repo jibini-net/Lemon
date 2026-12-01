@@ -66,6 +66,16 @@ namespace lemon
         std::atomic<bool> is_parked { false };
 
         /**
+         * Set by the destructor to request that the parked thread stop.  This
+         * flag is never written by park() itself, so a stop request published
+         * before the spawned thread even began executing park() can neither be
+         * missed nor cancelled by park()'s re-arming of is_parked.  Written
+         * and read while holding wake_mutex so the request is always visible
+         * to a waiter which has not yet registered.
+         */
+        std::atomic<bool> stopping { false };
+
+        /**
          * Synchronization object used to wake the parked thread when tasks are
          * queued or the park is released.  Waiting while holding the associated
          * mutex guarantees that no enqueued task can ever be missed.
@@ -203,7 +213,7 @@ namespace lemon
         /**
          * @brief Atomic counter for round-robin load balancing across workers.
          */
-        std::atomic<int> round_robin;
+        std::atomic<unsigned> round_robin;
 
         /**
          * @brief A logger instance for log messages related to this class.
@@ -254,7 +264,7 @@ namespace lemon
         template <typename F>
         void execute(F&& task)
         {
-            auto worker_index = this->round_robin.fetch_add(1) % (int)this->workers.size();
+            auto worker_index = this->round_robin.fetch_add(1) % (unsigned)this->workers.size();
             this->workers[worker_index]->execute(std::forward<F>(task));
         }
     };

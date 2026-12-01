@@ -85,7 +85,12 @@ namespace lemon
         {
             glFlush();
 
-            this->should_close.store(this->should_close.load() | (bool)glfwWindowShouldClose(this->window_handle));
+            // Only ever raise the flag here; writing false back (as a full
+            // load-or-store would) could clobber a concurrent kill().  The
+            // flag is sticky, so skipping the store when the window reports
+            // "alive" cannot lose a close request
+            if (glfwWindowShouldClose(this->window_handle))
+                this->should_close.store(true);
             glfwSwapInterval(true);
             glfwSwapBuffers(this->window_handle);
 

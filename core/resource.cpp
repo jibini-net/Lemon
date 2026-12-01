@@ -31,6 +31,14 @@ namespace lemon
             throw std::runtime_error("Could not open requested file ('" + path + "')");
 
         std::streamoff size = input.tellg();
+        if (size < 0)
+        {
+            // tellg() returns -1 when the stream position cannot be
+            // determined (pipes and device nodes report no size, or the
+            // stream entered a fail state); attempting to size a buffer
+            // from it would request a meaningless, enormous allocation
+            throw std::runtime_error("Could not determine size of requested file ('" + path + "')");
+        }
         input.seekg(0);
 
         std::string build((size_t) size, '\0');
