@@ -8,7 +8,7 @@
 #include <future>
 #include <iostream>
 #include <thread>
-#include <filesystem>
+#include <cstdlib>
 #include <math.h>
 
 #include "application.h"
@@ -28,37 +28,6 @@ namespace lemon
     worker_pool primary_pool;
 
     std::mutex blocks_mut;
-
-    /**
-     * Iteratively finds the provided delimiter and trims the start of the
-     * string until no instance of the delmiter remains.  Removed portions of
-     * the input string are pushed back onto the provided output vector.
-     * Instances of the delimiter will be removed in the produced elements.
-     * 
-     * If no instances of the delimiter exist in the input stream, the output
-     * vector will have one element (the input value).
-     * 
-     * @brief Splits the provided string and adds the elements to the output.
-     * @param str Input string to split into elements.
-     * @param delim Delimiter by which to separate the string.
-     * @param output Vector reference which will have elements added.
-     */
-    void split_string(std::string str, std::string delim, std::vector<std::string>& output)
-    {
-        size_t index;
-        
-        // Search for the next delimiter index
-        while ((index = str.find(delim)) != std::string::npos)
-        {
-            // Push back the element onto the output vector
-            output.push_back(str.substr(0, index));
-            // Remove the characters from the input string
-            str.erase(0, index + delim.size());
-        }
-
-        // Push back the last remaining element
-        output.push_back(str);
-    }
 
     class bootstrap : public application
     {
@@ -125,7 +94,6 @@ namespace lemon
 
                     std::string fname = "models/xyzrgb_dragon.obj";
                     const float heuristic = 0.03575f * 1.25f;
-                    long long model_size = std::filesystem::file_size(fname);
 
                     {
                         std::lock_guard<std::mutex> lock(blocks_mut);
@@ -134,10 +102,16 @@ namespace lemon
 
                     static logger log("OBJ Loader");
 
+                    // Slurp the whole model into one contiguous buffer; the
+                    // parser below scans this buffer in place, avoiding the
+                    // per-line allocations, tokenization, and callback
+                    // overhead of streaming line-by-line
+                    const std::string model = read_file_binary(fname);
+
                     std::vector<vec3> vertices;
-                    vertices.reserve((int)(model_size * heuristic));
+                    vertices.reserve((size_t)(model.size() * heuristic));
                     std::vector<vec3> vertex_normals;
-                    vertex_normals.reserve((int)(model_size * heuristic));
+                    vertex_normals.reserve((size_t)(model.size() * heuristic));
 
                     log.debug("Reserving heuristic buffer of "
                         + std::to_string(vertices.capacity())
@@ -146,69 +120,185 @@ namespace lemon
                     auto current = std::make_unique<render_data>();
                     int i = 0;
 
-                    read_file(fname, false, [&](std::string line)
+                    const char* scan = model.data();
+                    const char* end = scan + model.size();
+
+                    auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+
+                    // Advances past any contiguous run of spaces and tabs
+                    auto skip_spaces = [&]()
                     {
-                        if (line.size() > 0)
+                        while (scan < end && (*scan == ' ' || *scan == '\t' || *scan == '\r'))
+                            scan++;
+                    };
+
+                    // Parses one coordinate value; strtof skips any leading
+                    // whitespace before consuming the numeric literal
+                    auto parse_coord = [&](float& out)
+                    {
+                        char* term;
+                        out = strtof(scan, &term);
+                        scan = term;
+                    };
+
+                    // Parses a single face-vertex reference ("v", "v/vt",
+                    // "v//vn", or "v/vt/vn"); negative indices are relative
+                    // to the end of the coordinate arrays
+                    auto parse_ref = [&](int& pos_index, int& norm_index) -> bool
+                    {
+                        char* term;
+                        long v = strtol(scan, &term, 10);
+                        if (term == scan)
+                            return false;
+                        scan = term;
+                        pos_index = v < 0 ? (int)(vertices.size() + v) : (int)(v - 1);
+
+                        if (scan < end && *scan == '/')
                         {
-                            std::vector<std::string> elements, sub_elements;
-                            split_string(line, " ", elements);
+                            scan++;
 
-                            vec3 arr;
-
-                            switch (line[0])
+                            // Skip the texture coordinate index, if present
+                            if (scan < end && (*scan == '-' || is_digit(*scan)))
                             {
-                                case 'v':
-                                    arr.x = strtof(elements[1].c_str(), NULL);
-                                    arr.y = strtof(elements[2].c_str(), NULL);
-                                    arr.z = strtof(elements[3].c_str(), NULL);
+                                strtol(scan, &term, 10);
+                                scan = term;
+                            }
 
-                                    if (line[1] == 'n')
-                                        vertex_normals.push_back(arr);
-                                    else
-                                        vertices.push_back(vec3
-                                        {
-                                            arr.x, arr.y, arr.z
-                                        });
-                                    break;
+                            if (scan < end && *scan == '/')
+                            {
+                                scan++;
 
-                                case 'f':
-                                    if (i == MESH_BLOCK_SIZE)
-                                    {
-                                        log.debug("Allocating next mesh block of "
-                                            + std::to_string(MESH_BLOCK_SIZE)
-                                            + " vertices");
-
-                                        {
-                                            std::lock_guard<std::mutex> lock(blocks_mut);
-                                            blocks->push_back(ext->create_buffer(ctx, 0));
-                                            blocks->back()->put(current.get(), sizeof(render_data));
-                                        }
-
-                                        current = std::make_unique<render_data>();
-
-                                        i = 0;
-                                    }
-
-                                    for (int j = 0; j < 3; j++)
-                                    {
-                                        sub_elements.clear();
-                                        split_string(elements[j + 1], "/", sub_elements);
-
-                                        auto vert = vertices[strtol(sub_elements[0].c_str(), NULL, 10) - 1];
-                                        auto norm = vertex_normals[strtol(sub_elements[2].c_str(), NULL, 10) - 1];
-
-                                        current->vertices[i++] =
-                                        {
-                                            .position = { vert.x, vert.y, vert.z, 1.0f },
-                                            .diffuse = { 1.0f, 1.0f, 1.0f, 1.0f },
-                                            .normal_vector = { norm.x,  norm.y,  norm.z },
-                                            .texture_coord = { 0.0f,  1.0f },
-                                            .body_index = { 0U }
-                                        };
-                                    }
+                                long n = strtol(scan, &term, 10);
+                                if (term != scan)
+                                {
+                                    scan = term;
+                                    norm_index = n < 0
+                                        ? (int)(vertex_normals.size() + n)
+                                        : (int)(n - 1);
+                                }
                             }
                         }
-                    });
+
+                        return true;
+                    };
+
+                    // Appends one vertex to the current mesh block, flushing
+                    // the full block to the GPU before starting a new one
+                    auto emit_vertex = [&](int pos_index, int norm_index)
+                    {
+                        if (i == MESH_BLOCK_SIZE)
+                        {
+                            log.debug("Allocating next mesh block of "
+                                + std::to_string(MESH_BLOCK_SIZE)
+                                + " vertices");
+
+                            {
+                                std::lock_guard<std::mutex> lock(blocks_mut);
+                                blocks->push_back(ext->create_buffer(ctx, 0));
+                                blocks->back()->put(current.get(), sizeof(render_data));
+                            }
+
+                            current = std::make_unique<render_data>();
+
+                            i = 0;
+                        }
+
+                        vec3 vert = (pos_index >= 0 && (size_t)pos_index < vertices.size())
+                            ? vertices[pos_index] : vec3 { 0.0f, 0.0f, 0.0f };
+                        vec3 norm = (norm_index >= 0 && (size_t)norm_index < vertex_normals.size())
+                            ? vertex_normals[norm_index] : vec3 { 0.0f, 0.0f, 0.0f };
+
+                        current->vertices[i++] =
+                        {
+                            .position = { vert.x, vert.y, vert.z, 1.0f },
+                            .diffuse = { 1.0f, 1.0f, 1.0f, 1.0f },
+                            .normal_vector = { norm.x,  norm.y,  norm.z },
+                            .texture_coord = { 0.0f,  1.0f },
+                            .body_index = { 0U }
+                        };
+                    };
+
+                    while (true)
+                    {
+                        while (scan < end &&
+                            (*scan == '\n' || *scan == ' ' || *scan == '\t' || *scan == '\r'))
+                            scan++;
+                        if (scan >= end)
+                            break;
+
+                        char directive = *scan++;
+
+                        if (directive == 'v')
+                        {
+                            char next = (scan < end) ? *scan : '\n';
+
+                            if (next == ' ' || next == '\t' ||
+                                next == '\r' || next == '\n')
+                            {
+                                vec3 position;
+                                parse_coord(position.x);
+                                parse_coord(position.y);
+                                parse_coord(position.z);
+                                vertices.push_back(position);
+                            }
+                            else if (next == 'n')
+                            {
+                                scan++;
+
+                                vec3 normal;
+                                parse_coord(normal.x);
+                                parse_coord(normal.y);
+                                parse_coord(normal.z);
+                                vertex_normals.push_back(normal);
+                            }
+                            else
+                                // "vt" or otherwise unsupported 'v' record
+                                while (scan < end && *scan != '\n')
+                                    scan++;
+                        }
+                        else if (directive == 'f')
+                        {
+                            // Fan-triangulate the face: the first vertex is
+                            // shared by each emitted (first, prev, current)
+                            // triangle, so polygons larger than three
+                            // vertices are handled correctly as well
+                            int first_pos = 0, first_norm = -1;
+                            int prev_pos = 0, prev_norm = -1;
+
+                            skip_spaces();
+
+                            int count;
+                            for (count = 0; scan < end && (*scan == '-' || is_digit(*scan)); count++)
+                            {
+                                int pos_index, norm_index = -1;
+                                if (!parse_ref(pos_index, norm_index))
+                                    break;
+
+                                if (count >= 2)
+                                {
+                                    emit_vertex(first_pos, first_norm);
+                                    emit_vertex(prev_pos, prev_norm);
+                                    emit_vertex(pos_index, norm_index);
+                                }
+
+                                if (count == 0)
+                                {
+                                    first_pos = pos_index;
+                                    first_norm = norm_index;
+                                }
+
+                                prev_pos = pos_index;
+                                prev_norm = norm_index;
+
+                                skip_spaces();
+                            }
+                        }
+                        else
+                            // Comment or unsupported record ('vt', 'g', 's',
+                            // 'l', 'mtllib', ...) — skip the rest of the line
+                            while (scan < end && *scan != '\n')
+                                scan++;
+                    }
 
                     size_t num_blocks;
                     {
@@ -216,11 +306,9 @@ namespace lemon
                         num_blocks = blocks->size();
                     }
 
-                    // The first block is allocated lazily, so all vertices
-                    // after the (size - 1)th block are in the final partial
-                    // block; guard against underflow when no blocks exist
-                    size_t total_vertices =
-                        (num_blocks > 0 ? (num_blocks - 1) * MESH_BLOCK_SIZE : 0) + i;
+                    // Every block pushed so far was flushed at a full
+                    // boundary; the in-progress block holds the remainder
+                    size_t total_vertices = num_blocks * MESH_BLOCK_SIZE + i;
 
                     log.info("Mesh loaded with "
                         + std::to_string(total_vertices)

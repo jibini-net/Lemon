@@ -22,4 +22,21 @@ namespace lemon
         } else
             throw std::runtime_error("Could not open requested file ('" + path + "')");
     }
+
+    std::string read_file_binary(const std::string& path)
+    {
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+
+        if (!input.is_open())
+            throw std::runtime_error("Could not open requested file ('" + path + "')");
+
+        std::streamoff size = input.tellg();
+        input.seekg(0);
+
+        std::string build((size_t) size, '\0');
+        input.read(build.data(), size);
+        build.resize((size_t) input.gcount());
+
+        return build;
+    }
 }

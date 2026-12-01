@@ -39,4 +39,15 @@ namespace lemon
     };
 
     std::string read_file(std::string path, bool aggregate = true, std::function<void(std::string)> per_line = [](std::string) { });
+
+    /**
+     * Slurps an entire file into a returned string in a single buffered read.
+     * This is significantly faster than streaming line-by-line when a parser
+     * can operate directly on the raw file contents.
+     * 
+     * @brief Reads a whole file directly into a string buffer.
+     * @param path Path of the file to read.
+     * @return Contents of the file, including binary data.
+     */
+    std::string read_file_binary(const std::string& path);
 }
