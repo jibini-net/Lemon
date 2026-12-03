@@ -24,7 +24,10 @@ namespace lemon
     // destruction order of this instance relative to other globals in the
     // process is not observable.  The main thread is released by an RAII
     // guard in start(), so applications which fail with an exception still
-    // release it and the process can exit instead of deadlocking
+    // release it and the process can exit instead of deadlocking.  Returning
+    // from park() closes the worker and drains the tasks it captured, so a
+    // request which races the release is logged and refused rather than left
+    // waiting on a queue nothing will ever run
     worker_thread application::main_thread(false);
 
     void application::start()
@@ -32,7 +35,10 @@ namespace lemon
         // The active-application bookkeeping and main-thread release must run
         // even if context creation, setup, the frame loop, or teardown throws;
         // otherwise the parked main thread is never released and the whole
-        // process deadlocks with a zombie application
+        // process deadlocks with a zombie application.  Releasing it closes the
+        // worker, so any windowing request which still races in afterwards is
+        // logged and refused on the caller's thread rather than stranded, and
+        // nothing here may throw: the guard runs while start() is unwinding
         struct app_exit_guard
         {
             std::atomic<int>& count;

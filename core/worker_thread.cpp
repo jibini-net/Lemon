@@ -36,6 +36,12 @@ namespace lemon
                 std::lock_guard<std::mutex> lock(wake_mutex);
                 is_parked.store(false);
                 stopping.store(true);
+
+                // Close the worker in the same critical section as the stop
+                // request: a request which arrives while this worker is being
+                // destroyed must be refused, or the caller would queue onto (or
+                // wait forever for) a thread which is on its way out
+                closed.store(true);
             }
             wake_cv.notify_all();
 
@@ -50,37 +56,51 @@ namespace lemon
             if (thread_handle.joinable())
                 thread_handle.join();
 
-            // Execute any tasks still in the queue (such as completion
-            // signals enqueued for waiting callers after the worker's final
-            // pass) so that no enqueued work is silently dropped and no
-            // caller is stranded
-            while (true)
-            {
-                std::shared_ptr<std::function<void()>> task = nullptr;
-                {
-                    std::lock_guard<std::mutex> lock(wake_mutex);
-                    if (execution_queue.size() == 0)
-                        break;
-                    task = execution_queue.poll();
-                }
+            // Backstop for anything the worker's own closing drain missed
+            // (such as a worker which was destroyed before it ever reached
+            // park()); the worker is closed and joined, so no caller can add
+            // more work while this runs
+            drain_queue();
+        }
+    }
 
-                try
-                {
-                    (*task)();
-                } catch(const std::exception& ex)
-                {
-                    auto error = ex.what();
-                    log.error(error);
-                } catch(...)
-                {
-                    log.error("Task threw a non-standard exception");
-                }
+    void worker_thread::drain_queue()
+    {
+        while (true)
+        {
+            std::shared_ptr<std::function<void()>> task = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(wake_mutex);
+                if (execution_queue.size() == 0)
+                    break;
+                task = execution_queue.poll();
+            }
+
+            try
+            {
+                (*task)();
+            } catch(const std::exception& ex)
+            {
+                auto error = ex.what();
+                log.error(error);
+            } catch(...)
+            {
+                log.error("Task threw a non-standard exception");
             }
         }
     }
 
     void worker_thread::park()
     {
+        if (this->closed.load())
+        {
+            // A closed worker accepts no further work, so entering the wait
+            // loop here would park the calling thread forever.  Service
+            // whatever the close captured and return
+            drain_queue();
+            return;
+        }
+
         if (is_parked.exchange(true))
             throw std::runtime_error("Cannot park a single worker thread more than once concurrently");
 
@@ -105,7 +125,22 @@ namespace lemon
                 if (execution_queue.size() > 0)
                     task = execution_queue.poll();
                 else if (!is_parked.load() || stopping.load())
+                {
+                    // Leaving the loop must close the door in the same
+                    // critical section as the queue-empty check above.  A
+                    // caller blocked acquiring this lock (inside execute or
+                    // execute_wait) resumes only once this lock is released,
+                    // and then observes the close and is refused; a caller
+                    // which had already enqueued is picked up by the drain
+                    // below.  Without publishing here, a late enqueue lands on
+                    // a queue nothing will ever service again, and its
+                    // execute_wait caller waits forever.  For the parked main
+                    // thread that is a process-exit deadlock: the caller blocks
+                    // the teardown which would join it, and the queue has no
+                    // other thread which may run it
+                    closed.store(true);
                     break;
+                }
             }
 
             if (task != nullptr)
@@ -123,6 +158,10 @@ namespace lemon
                 }
             }
         }
+
+        // Run out the tasks the close captured, on this thread, so queued work
+        // still obeys the affinity of the thread which owns the context
+        drain_queue();
     }
 
     void worker_thread::unpark()
@@ -130,7 +169,9 @@ namespace lemon
         // The flag flip is published while holding wake_mutex (the same lock
         // under which park() evaluates its wait predicate) so the wake-up can
         // never be lost in the window between that evaluation and the waiter
-        // registering with the condition variable
+        // registering with the condition variable.  park() itself publishes the
+        // close once it observes this request, so requests racing the release
+        // are refused by the same lock which ends the park loop
         {
             std::lock_guard<std::mutex> lock(wake_mutex);
             is_parked.store(false);
@@ -138,17 +179,38 @@ namespace lemon
         wake_cv.notify_all();
     }
 
-    void worker_thread::execute_impl(std::shared_ptr<std::function<void()>> task)
+    bool worker_thread::is_closed() const
+    {
+        return this->closed.load();
+    }
+
+    bool worker_thread::execute_impl(std::shared_ptr<std::function<void()>> task)
     {
         std::lock_guard<std::mutex> lock(wake_mutex);
+
+        if (this->closed.load())
+        {
+            // Dropped rather than queued: nothing will ever poll this queue
+            // again, so the task would sit there unnoticed forever
+            this->log.warn("Task dropped; this worker thread has closed");
+            return false;
+        }
+
         this->execution_queue.add(std::move(task));
         wake_cv.notify_all();
+        return true;
     }
 
     void worker_thread::execute_wait_impl(std::shared_ptr<std::function<void()>> task)
     {
         if (std::this_thread::get_id() == thread_id.load())
         {
+            // Checked before the close: this path touches no queue and never
+            // waits on another thread, so it stays valid even while the
+            // closing drain is running.  Refusing it would break a task which
+            // is being drained on its own worker and queues work back to it
+            // (and would strand the caller on a future nothing fulfills)
+            //
             // Executed inline on the calling thread: propagate the exception
             // (after logging) so callers learn the task failed instead of
             // continuing with partially-initialized state
@@ -186,7 +248,14 @@ namespace lemon
                 done->set_exception(std::current_exception());
             }
         });
-        execute_impl(wrapper);
+
+        if (!execute_impl(wrapper))
+            // Refused because the worker has closed: waiting on the promise
+            // would hang forever, which is exactly the shutdown deadlock this
+            // replaces.  A task which was already queued when the close was
+            // published is still serviced by the closing drain, so only a
+            // request which arrives after that point gets this answer
+            throw worker_closed();
 
         // Blocks until the wrapper has fulfilled the promise; any exception
         // thrown by the task is rethrown here on the calling thread

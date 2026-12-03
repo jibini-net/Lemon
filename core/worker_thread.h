@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -14,6 +15,24 @@
 
 namespace lemon
 {
+    /**
+     * Thrown by execute_wait when its task is refused because the target
+     * worker thread has already closed and can never service the queue again.
+     * Without this the caller would wait forever on a promise which no thread
+     * can fulfill, which is how the shutdown deadlock at process exit
+     * presented itself.
+     *
+     * @brief Signals that a worker thread no longer accepts tasks.
+     * @author Zach Goethel
+     */
+    class worker_closed : public std::runtime_error
+    {
+    public:
+        worker_closed()
+            : std::runtime_error("Worker thread has closed and no longer accepts tasks")
+        { }
+    };
+
     /**
      * Infinitely sits on a thread and executes a queue of tasks on that thread.
      * This allows multiple threads to queue tasks for execution on a collection
@@ -76,6 +95,26 @@ namespace lemon
         std::atomic<bool> stopping { false };
 
         /**
+         * Published by park() at the very instant it decides to leave its
+         * service loop, while still holding wake_mutex, and by ~worker_thread
+         * alongside its stop request.  A closed worker never accepts another
+         * request: execute() logs and drops it, execute_wait() logs and
+         * throws, so a caller learns that shutdown happened rather than
+         * waiting on a queue which will never be serviced again.
+         *
+         * Publishing under the same lock as the queue-empty check which ends
+         * park() is what makes this a defined exit: the set of tasks the
+         * closing drain must serve is fixed at that instant, because a caller
+         * which was blocked acquiring this lock either had already enqueued
+         * (the drain serves it) or is refused once it acquires the lock.
+         * Without it, park() races late enqueues forever and the parked
+         * caller deadlocks against whoever is waiting on them.
+         *
+         * @brief Set once this worker has stopped accepting tasks.
+         */
+        std::atomic<bool> closed { false };
+
+        /**
          * Synchronization object used to wake the parked thread when tasks are
          * queued or the park is released.  Waiting while holding the associated
          * mutex guarantees that no enqueued task can ever be missed.
@@ -98,9 +137,24 @@ namespace lemon
          */
         logger log { "Worker Thread" };
 
-        void execute_impl(std::shared_ptr<std::function<void()>> task);
+        bool execute_impl(std::shared_ptr<std::function<void()>> task);
 
         void execute_wait_impl(std::shared_ptr<std::function<void()>> task);
+
+        /**
+         * Executes every task still in the queue, taking each one under
+         * wake_mutex but running it outside the lock, and barriers task
+         * exceptions so a throwing task cannot unwind into the park loop or
+         * out of a destructor.
+         *
+         * Only valid once this worker is closed.  A drain run while requests
+         * are still accepted has no defined end (callers can keep enqueueing),
+         * which is why park() publishes the close before draining and
+         * ~worker_thread only drains after joining its worker.
+         *
+         * @brief Runs out the remaining tasks on this worker's queue.
+         */
+        void drain_queue();
 
     public:
         /**
@@ -138,7 +192,13 @@ namespace lemon
          * added.  The thread will then unblock to execute the task.
          *
          * This function returns once unpark() has been called and all already-
-         * queued tasks have been serviced.
+         * queued tasks have been serviced.  Returning from park() also closes
+         * the worker: it never accepts another task, so a later execute() is
+         * logged and dropped and a later execute_wait() throws worker_closed
+         * instead of hanging.  Tasks which were already queued when the park
+         * loop decided to exit are drained on this thread before it returns,
+         * preserving the rule that queued work runs on the thread which owns
+         * the context.
          *
          * @brief Function which sits and waits on the worker thread.
          */
@@ -155,12 +215,26 @@ namespace lemon
         void unpark();
 
         /**
+         * Reports whether this worker has stopped accepting tasks.  Callers
+         * which repeatedly queue work to this worker (such as the windowing
+         * poll loop) can use this to stop looping once the worker has been
+         * released, instead of racing its shutdown.
+         *
+         * @brief Whether this worker still accepts tasks.
+         * @return true If this worker has closed and services no more tasks.
+         */
+        bool is_closed() const;
+
+        /**
          * Adds the provided function to the worker thread's execution queue.
          * The task will be executed at the next iteration over the task queue.
          * Execution is performed in a first-in first-out (FIFO) fashion.
          *
          * The internal queue implementation may not be thread-safe, so access
          * to it must be synchronized during adding and execution.
+         *
+         * Once this worker has closed, the task is logged and dropped instead
+         * of queued, because no thread will ever execute it again.
          *
          * @brief Enqueues the task to execute on this worker thread.
          * @param task Function containing the task to queue for execution.
@@ -169,7 +243,7 @@ namespace lemon
         void execute(F&& task)
         {
             auto f = std::make_shared<std::function<void()>>(std::forward<F>(task));
-            execute_impl(f);
+            this->execute_impl(f);
         }
 
         /**
@@ -177,6 +251,11 @@ namespace lemon
          * @param task Function containing the task to queue for execution.
          * @throws Any exception thrown by the task is captured on the worker
          *      thread and rethrown here once the task has completed.
+         * @throws worker_closed If this worker has closed, since no thread is
+         *      left to run the task and fulfill the wait.  A task which is
+         *      already queued when the close is published is still serviced by
+         *      the closing drain, so only requests which arrive after that
+         *      point are refused.
          */
         template <typename F>
         void execute_wait(F&& task)

@@ -73,10 +73,26 @@ namespace lemon
 
         // GLFW windows must be destroyed on the main thread
         auto window_handle = this->window_handle;
-        application::main_thread.execute_wait([=]()
+
+        // Wrapped because a teardown which races the main thread's release is
+        // refused with worker_closed, and this destructor is implicitly
+        // noexcept: an exception escaping here would call std::terminate
+        // instead of finishing the shutdown
+        try
         {
-            glfwDestroyWindow(window_handle);
-        });
+            application::main_thread.execute_wait([=]()
+            {
+                glfwDestroyWindow(window_handle);
+            });
+        } catch(const std::exception& ex)
+        {
+            auto error = ex.what();
+            this->log.error("Could not destroy the GLFW window on the main thread: "
+                + std::string(error));
+        } catch(...)
+        {
+            this->log.error("Exception while destroying the GLFW window on the main thread");
+        }
     }
 
     void gl_context::update()
