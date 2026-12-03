@@ -14,11 +14,28 @@ namespace lemon
 
     gl_ssbo::~gl_ssbo()
     {
-        this->in_context->perform([&]()
+        // Wrapped because this destructor is implicitly noexcept and the call
+        // below rethrows on the caller's thread whatever the task threw: a GL
+        // deletion which fails would end the process in std::terminate part-way
+        // through a shutdown which is already unwinding.  The resource keeps the
+        // context alive through a shared_ptr, so this worker cannot be closed
+        // under it; the transport itself is the hazard
+        try
         {
-            glBindBufferBase(buffer_type, index, GL_NONE);
-            glDeleteBuffers(1, &this->pointer);
-        }, true);
+            this->in_context->perform([&]()
+            {
+                glBindBufferBase(buffer_type, index, GL_NONE);
+                glDeleteBuffers(1, &this->pointer);
+            }, true);
+        } catch(const std::exception& ex)
+        {
+            auto error = ex.what();
+            this->log.error("Could not delete the shader buffer on the context "
+                "thread: " + std::string(error));
+        } catch(...)
+        {
+            this->log.error("Exception while deleting the shader buffer on the context thread");
+        }
     }
 
     void* gl_ssbo::map(bool read, bool write)
