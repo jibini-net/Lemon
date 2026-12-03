@@ -175,6 +175,8 @@ namespace lemon
         /**
          * @brief Performs execution and hangs until the task is complete.
          * @param task Function containing the task to queue for execution.
+         * @throws Any exception thrown by the task is captured on the worker
+         *      thread and rethrown here once the task has completed.
          */
         template <typename F>
         void execute_wait(F&& task)

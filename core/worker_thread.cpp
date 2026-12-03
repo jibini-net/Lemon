@@ -39,11 +39,21 @@ namespace lemon
             }
             wake_cv.notify_all();
 
-            // Execute any already-queued tasks (such as completion signals
-            // for waiting callers) so that no enqueued work is silently
-            // dropped and no caller is stranded.  Polling is performed under
-            // wake_mutex so it can never race with a still-parked worker's
-            // concurrent draining of the same queue
+            // Join before draining: a worker which is mid-task does not hold
+            // wake_mutex (only the park loop's poll does), so draining while
+            // it still lives could execute two tasks from this queue
+            // concurrently on two threads and break the single-thread
+            // affinity this class exists to provide.  The parked worker
+            // services already-queued tasks even while stopping and exits on
+            // the request, so once join() returns the worker is gone and the
+            // queue is exclusively this thread's to drain
+            if (thread_handle.joinable())
+                thread_handle.join();
+
+            // Execute any tasks still in the queue (such as completion
+            // signals enqueued for waiting callers after the worker's final
+            // pass) so that no enqueued work is silently dropped and no
+            // caller is stranded
             while (true)
             {
                 std::shared_ptr<std::function<void()>> task = nullptr;
@@ -66,9 +76,6 @@ namespace lemon
                     log.error("Task threw a non-standard exception");
                 }
             }
-
-            if (thread_handle.joinable())
-                thread_handle.join();
         }
     }
 
@@ -142,13 +149,21 @@ namespace lemon
     {
         if (std::this_thread::get_id() == thread_id.load())
         {
+            // Executed inline on the calling thread: propagate the exception
+            // (after logging) so callers learn the task failed instead of
+            // continuing with partially-initialized state
             try
             {
                 (*task)();
             } catch(const std::exception& ex)
             {
-                auto error = ex.what();
+                auto error = std::string(ex.what());
                 log.error(error);
+                throw;
+            } catch(...)
+            {
+                log.error("Task threw a non-standard exception");
+                throw;
             }
 
             return;
@@ -159,22 +174,23 @@ namespace lemon
 
         auto wrapper = std::make_shared<std::function<void()>>([f = std::move(task), done]() mutable
         {
+            // The executing worker must never unwind into the park loop, so
+            // capture the exception and transport it to the waiting caller
+            // through the promise instead of discarding it
             try
             {
                 (*f)();
-            } catch(const std::exception& ex)
-            {
-                auto error = std::string(ex.what());
-                logger("Worker Thread").error(error);
+                done->set_value();
             } catch(...)
             {
-                logger("Worker Thread").error("Task threw a non-standard exception");
+                done->set_exception(std::current_exception());
             }
-            done->set_value();
         });
         execute_impl(wrapper);
 
-        done_signal.wait();
+        // Blocks until the wrapper has fulfilled the promise; any exception
+        // thrown by the task is rethrown here on the calling thread
+        done_signal.get();
     }
 
     worker_pool::worker_pool(int num_workers)
