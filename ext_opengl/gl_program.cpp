@@ -74,6 +74,24 @@ namespace lemon
     void gl_program::_link()
     {
         glLinkProgram(this->pointer);
+
+        // Drivers do not report link failures on their own; without this
+        // check a failed link only shows up later as "uniform does not
+        // exist" warnings from every uniform lookup on the program
+        GLint success;
+        glGetProgramiv(this->pointer, GL_LINK_STATUS, &success);
+
+        if (!success)
+        {
+            GLint max_length;
+            glGetProgramiv(this->pointer, GL_INFO_LOG_LENGTH, &max_length);
+
+            std::vector<GLchar> info_log(max_length);
+            glGetProgramInfoLog(this->pointer, max_length, &max_length, &info_log[0]);
+
+            log.error("SHADER PROGRAM LINK ERROR:\n" + (std::string)info_log.data() + "\n");
+        } else
+            log.info("Shader program linked with no error messages");
     }
 
     void gl_program::_use()

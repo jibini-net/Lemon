@@ -3,13 +3,19 @@
 
 // The Lemon Vulkan backend compiles these sources to SPIR-V (via shaderc)
 // with LEMON_VULKAN defined; the OpenGL backend compiles them natively and
-// must never see Vulkan-only syntax.  SET(n) adds a descriptor set for the
-// SPIR-V build, where sets and bindings are separate; on OpenGL it expands
-// to nothing and the bindings below act as before.
+// must never see Vulkan-only syntax.  Each shader buffer index (0 is the
+// render block, 1 is the bodies block) gets its own slot: the Vulkan
+// backend binds each index at binding 0 of its own descriptor set, while
+// OpenGL has no sets and uses the index directly as the binding.  Both
+// blocks must not share one slot; on OpenGL that aliases one buffer onto
+// the other, and the shaders then read vertex bytes as if they were the
+// body transforms and materials
 #ifdef LEMON_VULKAN
-#define SET(n) set = n,
+#define RENDER_SLOT set = 0, binding = 0
+#define BODY_SLOT set = 1, binding = 0
 #else
-#define SET(n)
+#define RENDER_SLOT binding = 0
+#define BODY_SLOT binding = 1
 #endif
 
 #ifdef LEMON_VULKAN
@@ -70,7 +76,7 @@ struct vertex
 // buffers), so they are marked readonly; Vulkan requires this decoration
 // when vertex or fragment stages read storage buffers without the
 // pipelineStoresAndAtomics features
-layout (std430, SET(0) binding = 0) readonly buffer render_data
+layout (std430, RENDER_SLOT) readonly buffer render_data
 { 
     /**
      * How many vertices are held in this vertex buffer.  The vertex shader will
@@ -127,7 +133,7 @@ struct body
  * This buffer will contain all of the bodies, local transforms, and material
  * data for those bodies.
  */
-layout (std430, SET(1) binding = 0) readonly buffer body_data
+layout (std430, BODY_SLOT) readonly buffer body_data
 {
     /**
      * The number of bodies which may be represented in this render pass.
