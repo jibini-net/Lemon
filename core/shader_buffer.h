@@ -49,5 +49,15 @@ namespace lemon
 
         virtual void put(void* data, int size)
         { }
+
+        /**
+         * Binds this buffer to its index in the active pipeline of the owning
+         * context, making it available to shaders under the binding index it
+         * was created with.
+         * 
+         * @brief Binds this buffer as a shader-visible storage buffer.
+         */
+        virtual void bind_base()
+        { }
     };
 }

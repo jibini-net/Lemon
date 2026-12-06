@@ -20,6 +20,18 @@ namespace lemon
                 if (!glfwInit())
                     throw std::runtime_error("Could not initialize GLFW windowing library");
 
+                // Report GLFW errors (failed window or surface creation, etc.)
+                // instead of swallowing them silently
+                glfwSetErrorCallback([](int error, const char* description)
+                {
+                    // Deliberately leaked: GLFW can report errors (such as
+                    // from glfwTerminate) during static teardown, after any
+                    // function-local static would already be destroyed
+                    static logger* glfw_log = new logger("GLFW Error");
+                    glfw_log->error("GLFW error " + std::to_string(error) + ": "
+                        + std::string(description));
+                });
+
                 this->log.info("Initialized global GLFW context");
 
                 polling.execute([&]()

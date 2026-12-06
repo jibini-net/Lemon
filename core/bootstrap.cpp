@@ -1,8 +1,10 @@
 #include "bootstrap.h"
 
+#ifdef LEMON_USE_VULKAN
+#include "ext_vulkan/ext_vulkan.h"
+#else
 #include "ext_opengl/ext_opengl.h"
-#include "ext_opengl/gl_ssbo.h"
-#include "ext_opengl/gl_program.h"
+#endif
 #include "ext_glfw/ext_glfw.h"
 
 #include <future>
@@ -17,7 +19,11 @@
 #include "resource.h"
 #include "static_mesh.h"
 
+#ifdef LEMON_USE_VULKAN
+#define EXT std::shared_ptr<extension>(new ext_vulkan())
+#else
 #define EXT std::shared_ptr<extension>(new ext_opengl(4, 6, true, true))
+#endif
 
 namespace lemon
 {
@@ -50,13 +56,16 @@ namespace lemon
                 auto src_frag = read_file("shaders/default.frag");
                 shader = ext->create_program(app_context, src_vert, src_frag);
 
-                // Bind a default vertex array (required)
+                // Bind a default vertex array (required on OpenGL; Vulkan
+                // has no vertex array state under vertex pulling)
+                #ifndef LEMON_USE_VULKAN
                 app_context->perform([]()
                 {
                     GLuint vertex_array;
                     glGenVertexArrays(1, &vertex_array);
                     glBindVertexArray(vertex_array);
                 });
+                #endif
 
                 bodies = ext->create_buffer(app_context, 1);
                 {
@@ -236,7 +245,7 @@ namespace lemon
                                 .diffuse = { 1.0f, 1.0f, 1.0f, 1.0f },
                                 .normal_vector = { norm.x,  norm.y,  norm.z },
                                 .texture_coord = { 0.0f,  1.0f },
-                                .body_index = { 0U }
+                                .body_index = 0U
                             };
                         };
 
@@ -362,30 +371,20 @@ namespace lemon
 
             void update(double delta)
             {
-                // Prepare each frame for rendering (viewport, depth buffer)
-                app_context->perform([]()
-                {
-                    glViewport(0, 0, 1400, 900);
-                    glClearColor(0.1f, 0.06f, 0.0f, 1.0f);
-
-                    glEnable(GL_DEPTH_TEST);
-                    glClear(GL_DEPTH_BUFFER_BIT);
-
-                    glUniform1f(glGetUniformLocation(1, "time"), (float)glfwGetTime());
-                });
+                // Activate the pipeline and supply frame state; viewport,
+                // clear color, and depth state are owned by the context
+                shader->use();
+                shader->set_float("time", (float)glfwGetTime());
 
                 // Render each model mesh block; not yet abstracted
                 {
                     std::lock_guard<std::mutex> lock(blocks_mut);
                     for (int i = 0; i < (int)blocks.size(); i++)
                     {
-                        static_cast<gl_ssbo*>(blocks[i].get())->bind_base();
-                        static_cast<gl_ssbo*>(bodies.get())->bind_base();
+                        blocks[i]->bind_base();
+                        bodies->bind_base();
 
-                        app_context->perform([]()
-                        {
-                            glDrawArrays(GL_TRIANGLES, 0, MESH_BLOCK_SIZE);
-                        });
+                        app_context->draw(MESH_BLOCK_SIZE);
                     }
                 }
             }

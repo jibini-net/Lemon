@@ -24,5 +24,9 @@ namespace lemon
             gl_program(std::shared_ptr<context> in_context, std::string src_vert, std::string src_frag);
 
             ~gl_program();
+
+            void use() override;
+
+            void set_float(const std::string& name, float value) override;
     };
 }

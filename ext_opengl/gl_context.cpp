@@ -40,6 +40,11 @@ namespace lemon
 
             // Create new window handle and make current
             this->window_handle = glfwCreateWindow(1400, 900, "Lemon", NULL, NULL);
+            if (!this->window_handle)
+                throw std::runtime_error("Could not create the GLFW window; the "
+                    "requested OpenGL version or profile is unavailable on this "
+                    "system (macOS provides no OpenGL newer than 4.1)");
+
             glfwMakeContextCurrent(this->window_handle);
 
             // Initialize GLEW context bindings
@@ -64,6 +69,14 @@ namespace lemon
 
             glEnable(GL_DEBUG_OUTPUT);
             glDebugMessageCallback(_gl_message_callback, 0);
+
+            // Fixed drawing state; viewport and depth handling previously
+            // lived in the application frame loop, and are owned by the
+            // context so applications remain backend-agnostic
+            glViewport(0, 0, 1400, 900);
+            glClearColor(0.1f, 0.06f, 0.0f, 1.0f);
+
+            glEnable(GL_DEPTH_TEST);
         }, true);
     }
 
@@ -110,8 +123,16 @@ namespace lemon
             glfwSwapInterval(true);
             glfwSwapBuffers(this->window_handle);
 
-            glClear(GL_COLOR_BUFFER_BIT);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         }, true);
+    }
+
+    void gl_context::draw(unsigned int vertex_count)
+    {
+        this->perform([=]()
+        {
+            glDrawArrays(GL_TRIANGLES, 0, vertex_count);
+        });
     }
 
     bool gl_context::is_alive()

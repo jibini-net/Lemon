@@ -85,9 +85,27 @@ namespace lemon
                 {
                     auto error = ex.what();
                     log.error(error);
+                } catch(...)
+                {
+                    // A non-standard exception from the user update must
+                    // not unwind out of the loop here: the outer catch
+                    // would skip destroy(), orphaning threads still using
+                    // application members
+                    log.error("Application update threw a non-standard exception");
                 }
 
-                this->app_context->update();
+                try
+                {
+                    this->app_context->update();
+                } catch(const std::exception& ex)
+                {
+                    // A failed context frame must reach destroy() through a
+                    // normal loop exit, not the outer catch, which skips it;
+                    // closing the context lets the loop wind down in order
+                    auto error = ex.what();
+                    log.error("Context update failed: " + std::string(error));
+                    this->app_context->kill();
+                }
 
                 {   /* FRAME COUNTING */
                     frame_count++;

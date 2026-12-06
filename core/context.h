@@ -87,6 +87,18 @@ namespace lemon
             { }
 
             /**
+             * Enqueues a draw of the given number of vertices using the most
+             * recently bound program and shader buffers.  The backend reads
+             * vertex data from the bound shader buffers (vertex pulling), so
+             * no vertex arrays or attribtue bindings are involved.
+             * 
+             * @brief Draws vertex_count vertices with the current pipeline.
+             * @param vertex_count Number of vertices to draw.
+             */
+            virtual void draw(unsigned int vertex_count)
+            { }
+
+            /**
              * @brief Checks whether this context is currently alive.
              * 
              * @return true If this context is still active and alive.

@@ -20,10 +20,19 @@ namespace lemon
 
     gl_program::~gl_program()
     {
-        in_context->perform([&]()
+        // Wrapped because this destructor is implicitly noexcept, matching
+        // the Vulkan backend: a task refused by a closing context worker
+        // must not escape and terminate the process
+        try
         {
-            glDeleteProgram(this->pointer);
-        }, true);
+            in_context->perform([&]()
+            {
+                glDeleteProgram(this->pointer);
+            }, true);
+        } catch(...)
+        {
+            this->log.error("Exception while destroying OpenGL shader program");
+        }
     }
 
     void gl_program::_attach(GLenum type, std::string source, std::string name)
@@ -62,5 +71,26 @@ namespace lemon
     void gl_program::_use()
     {
         glUseProgram(this->pointer);
+    }
+
+    void gl_program::use()
+    {
+        in_context->perform([=]()
+        {
+            glUseProgram(this->pointer);
+        });
+    }
+
+    void gl_program::set_float(const std::string& name, float value)
+    {
+        auto pointer = this->pointer;
+        in_context->perform([=]()
+        {
+            GLint location = glGetUniformLocation(pointer, name.c_str());
+            if (location >= 0)
+                glUniform1f(location, value);
+            else
+                log.warn("Uniform '" + name + "' does not exist in this program");
+        });
     }
 }

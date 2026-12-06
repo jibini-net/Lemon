@@ -33,6 +33,6 @@ namespace lemon
 
             void put(void* data, int size);
 
-            void bind_base();
+            void bind_base() override;
     };
 }

@@ -59,6 +59,11 @@ namespace lemon
         void update();
 
         /**
+         * @brief Draws vertex_count vertices with the current program/state.
+         */
+        void draw(unsigned int vertex_count);
+
+        /**
          * @brief Checks whether this context is currently alive.
          * 
          * @return true If this context is still active and alive.

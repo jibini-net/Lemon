@@ -14,11 +14,20 @@ namespace lemon
 
     gl_ssbo::~gl_ssbo()
     {
-        this->in_context->perform([&]()
+        // Wrapped because this destructor is implicitly noexcept, matching
+        // the Vulkan backend: a task refused by a closing context worker
+        // must not escape and terminate the process
+        try
         {
-            glBindBufferBase(buffer_type, index, GL_NONE);
-            glDeleteBuffers(1, &this->pointer);
-        }, true);
+            this->in_context->perform([&]()
+            {
+                glBindBufferBase(buffer_type, index, GL_NONE);
+                glDeleteBuffers(1, &this->pointer);
+            }, true);
+        } catch(...)
+        {
+            this->log.error("Exception while destroying OpenGL buffer storage");
+        }
     }
 
     void* gl_ssbo::map(bool read, bool write)
