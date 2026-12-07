@@ -174,6 +174,20 @@ namespace lemon
         // are refused by the same lock which ends the park loop
         {
             std::lock_guard<std::mutex> lock(wake_mutex);
+
+            if (!is_parked.load())
+            {
+                // Misuse: this releases a park which was never requested (or
+                // was already released).  Clearing the flag here would arm a
+                // landmine for the next park(): its loop would observe the
+                // cleared flag, exit immediately, and close the worker with
+                // no request of its own.  The request is refused with this
+                // logged instead
+                this->log.error("Method unpark() called before a corresponding "
+                    "call to park(); the request is ignored");
+                return;
+            }
+
             is_parked.store(false);
         }
         wake_cv.notify_all();
@@ -280,6 +294,13 @@ namespace lemon
 
     worker_pool::~worker_pool()
     {
+        // Publish the close before touching the workers vector: an execute()
+        // which races this teardown would otherwise select from a shrinking
+        // vector (and take a modulo by zero once it is empty).  Callers on
+        // this side of the close get the same worker_closed signal a closed
+        // single worker produces
+        this->closed.store(true);
+
         for (auto& worker : workers)
         {
             worker.reset();

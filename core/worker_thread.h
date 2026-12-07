@@ -210,6 +210,11 @@ namespace lemon
          * This is safe to call from any thread, whether or not the worker
          * thread created the parked thread itself.
          *
+         * Calling this before the worker has parked (or twice for a single
+         * park) is misuse: the request is logged and ignored, since clearing
+         * the park state with no parked thread would let the next park()
+         * exit and close the worker with no release request of its own.
+         *
          * @brief Releases a parked thread so that park() will return.
          */
         void unpark();
@@ -297,6 +302,16 @@ namespace lemon
         std::atomic<unsigned> round_robin;
 
         /**
+         * Published by ~worker_pool before it starts releasing its workers.
+         * execute() refuses with worker_closed once this is set, so a caller
+         * racing the teardown never indexes (or takes a modulo by) a workers
+         * vector which is being emptied underneath it.
+         *
+         * @brief Set once this pool has stopped accepting tasks.
+         */
+        std::atomic<bool> closed { false };
+
+        /**
          * @brief A logger instance for log messages related to this class.
          */
         logger log { "Worker Pool" };
@@ -341,10 +356,15 @@ namespace lemon
          *
          * @brief Enqueues the task to execute on a worker thread.
          * @param task Function containing the task to queue for execution.
+         * @throws worker_closed If this pool has begun teardown, since no
+         *      worker of this pool will service the task.
          */
         template <typename F>
         void execute(F&& task)
         {
+            if (this->closed.load())
+                throw worker_closed();
+
             auto worker_index = this->round_robin.fetch_add(1) % (unsigned)this->workers.size();
             this->workers[worker_index]->execute(std::forward<F>(task));
         }
