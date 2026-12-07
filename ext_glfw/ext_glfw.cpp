@@ -82,6 +82,13 @@ namespace lemon
                     // the parked main thread during teardown, and once
                     // main_thread has closed, its queue is never serviced
                     // again, so another poll would be refused
+                    //
+                    // A poll which fails for any reason besides the close is
+                    // retried on the next iteration: ending the loop here
+                    // would silently end close detection while live contexts
+                    // still need it.  The failure is logged once per episode
+                    // so a recurring fault cannot flood the output
+                    bool poll_failure_logged = false;
                     while (context_count > 0 && !application::main_thread.is_closed())
                     {
                         try
@@ -106,12 +113,18 @@ namespace lemon
                                     {
                                         // A failing observer must not stop
                                         // the pump or the other observers
-                                        static logger* poll_log = new logger("GLFW Polling");
-                                        poll_log->error("A window state poll callback "
+                                        static logger* poll_error_log = new logger("GLFW Polling");
+                                        poll_error_log->error("A window state poll callback "
                                             "threw; it was skipped");
                                     }
                                 }
                             });
+
+                            if (poll_failure_logged)
+                            {
+                                poll_log.debug("Event polling recovered after a failure");
+                                poll_failure_logged = false;
+                            }
                         } catch(const worker_closed& ex)
                         {
                             auto error = ex.what();
@@ -120,13 +133,21 @@ namespace lemon
                             break;
                         } catch(const std::exception& ex)
                         {
-                            auto error = ex.what();
-                            poll_log.error("Event polling failed: " + std::string(error));
-                            break;
+                            if (!poll_failure_logged)
+                            {
+                                auto error = ex.what();
+                                poll_log.error("Event polling failed: " + std::string(error) +
+                                    "; close detection will retry on the next poll");
+                                poll_failure_logged = true;
+                            }
                         } catch(...)
                         {
-                            poll_log.error("Event polling failed with a non-standard exception");
-                            break;
+                            if (!poll_failure_logged)
+                            {
+                                poll_log.error("Event polling failed with a non-standard "
+                                    "exception; close detection will retry on the next poll");
+                                poll_failure_logged = true;
+                            }
                         }
 
                         std::this_thread::sleep_for(std::chrono::milliseconds(2));

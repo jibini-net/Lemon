@@ -138,6 +138,16 @@ namespace lemon
         void _begin_frame();
         void _end_and_present_frame();
 
+        /**
+         * @brief Ends the in-progress frame's recording without submitting
+         *      or presenting it.  Only for context teardown, where the
+         *      swapchain itself is about to be destroyed so the acquired
+         *      image never needs to be released back to the presentation
+         *      engine; the public API for everything else is
+         *      finish_open_frame.  Must be called from the context thread.
+         */
+        void abort_open_frame();
+
         uint32_t _find_memory_type(uint32_t type_bits,
             VkMemoryPropertyFlags properties) const;
 
@@ -205,19 +215,6 @@ namespace lemon
          */
         bool is_frame_open() const
         { return this->frame_open; }
-
-        /**
-         * @brief Ends the in-progress frame's recording without submitting
-         *      or presenting it.  Only for context teardown, where the
-         *      swapchain itself is about to be destroyed so the acquired
-         *      image never needs to be released back to the presentation
-         *      engine.  Resources must instead finish their frames (see
-         *      finish_open_frame): a swapchain image may only be reacquired
-         *      after it has been presented, and stranded images eventually
-         *      block every later acquire forever.  Must be called from the
-         *      context thread.
-         */
-        void abort_open_frame();
 
         /**
          * @brief Submits and presents the in-progress frame, if one is open.

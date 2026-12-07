@@ -16,6 +16,10 @@ namespace lemon
      * Vulkan requires a buffer's size at creation, unlike OpenGL's glBufferData
      * resizes; the buffer is therefore allocated (or re-allocated, if a put()
      * exceeds the current size) on first data submission.
+     *
+     * map() drains the device (a full vkDeviceWaitIdle) so no in-flight
+     * recording can read storage while it is being written; suitable for
+     * load-time edits, but mapping every frame would serialize the frame ring.
      */
     class vk_ssbo : public shader_buffer
     {
@@ -47,6 +51,12 @@ namespace lemon
 
             void unmap() override;
 
+            // A put() which grows the buffer while a frame is open presents
+            // that partial frame first (a visible early present) and drains
+            // the device, since Vulkan cannot resize storage an in-flight
+            // recording references; the rest of the tick's draws are then
+            // dropped with "no frame open".  Size buffers up front, or put
+            // before the tick's first draw, to avoid the flush
             void put(void* data, int size) override;
 
             void bind_base() override;

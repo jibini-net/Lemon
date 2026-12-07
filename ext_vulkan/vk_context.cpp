@@ -85,8 +85,19 @@ namespace lemon
                 vkDeviceWaitIdle(this->device);
 
                 // An open frame's recording references resources already
-                // destroyed by resource destructors; end it without submit
-                this->abort_open_frame();
+                // destroyed by resource destructors; end it without submit.
+                // Wrapped: it is the only call in this sequence which can
+                // throw, and an abort failure must not skip the destroys
+                // below (leaving the device and every object on it live)
+                try
+                {
+                    this->abort_open_frame();
+                } catch(const std::exception& ex)
+                {
+                    auto error = ex.what();
+                    this->log.warn("Could not discard the in-progress frame "
+                        "during teardown: " + std::string(error));
+                }
 
                 for (uint32_t i = 0; i < frame_slots; i++)
                 {
@@ -97,7 +108,10 @@ namespace lemon
                 }
 
                 if (this->command_pool != VK_NULL_HANDLE)
+                {
                     vkDestroyCommandPool(this->device, this->command_pool, NULL);
+                    this->command_pool = VK_NULL_HANDLE;
+                }
 
                 this->_destroy_swapchain_objects();
 
@@ -106,7 +120,10 @@ namespace lemon
                 this->swapchain_views.clear();
 
                 if (this->swapchain != VK_NULL_HANDLE)
+                {
                     vkDestroySwapchainKHR(this->device, this->swapchain, NULL);
+                    this->swapchain = VK_NULL_HANDLE;
+                }
 
                 if (this->depth_view != VK_NULL_HANDLE)
                     vkDestroyImageView(this->device, this->depth_view, NULL);
@@ -116,10 +133,16 @@ namespace lemon
                     vkFreeMemory(this->device, this->depth_memory, NULL);
 
                 if (this->render_pass != VK_NULL_HANDLE)
+                {
                     vkDestroyRenderPass(this->device, this->render_pass, NULL);
+                    this->render_pass = VK_NULL_HANDLE;
+                }
 
                 if (this->descriptor_pool != VK_NULL_HANDLE)
+                {
                     vkDestroyDescriptorPool(this->device, this->descriptor_pool, NULL);
+                    this->descriptor_pool = VK_NULL_HANDLE;
+                }
 
                 for (auto layout : this->set_layouts)
                     if (layout != VK_NULL_HANDLE)
