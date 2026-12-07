@@ -28,6 +28,13 @@ namespace lemon
         GLFWwindow* window_handle = nullptr;
 
         /**
+         * @brief Registration key for this window's close-request poll,
+         *      which the GLFW poll loop runs on the main thread (see
+         *      glfw_context::add_close_poll).
+         */
+        int close_poll_key = -1;
+
+        /**
          * @brief OpenGL-context-specific logger instance.
          */
         logger log { "OpenGL" };

@@ -45,6 +45,15 @@ namespace lemon
                     "requested OpenGL version or profile is unavailable on this "
                     "system (macOS provides no OpenGL newer than 4.1)");
 
+            // The window's close request is observed on the main thread by
+            // the GLFW poll loop, immediately after the pump which updates
+            // it; this context's thread never queries GLFW window state
+            this->close_poll_key = glfw_context::add_close_poll([this]()
+            {
+                if (glfwWindowShouldClose(this->window_handle))
+                    this->should_close.store(true);
+            });
+
             glfwMakeContextCurrent(this->window_handle);
 
             // Initialize GLEW context bindings
@@ -93,8 +102,12 @@ namespace lemon
         // instead of finishing the shutdown
         try
         {
-            application::main_thread.execute_wait([=]()
+            application::main_thread.execute_wait([=, this]()
             {
+                // Stop polling the window's state in the same main-thread
+                // task which destroys the handle: no poll can query the
+                // window after this point
+                glfw_context::remove_close_poll(this->close_poll_key);
                 glfwDestroyWindow(window_handle);
             });
         } catch(const std::exception& ex)
@@ -114,12 +127,13 @@ namespace lemon
         {
             glFlush();
 
-            // Only ever raise the flag here; writing false back (as a full
-            // load-or-store would) could clobber a concurrent kill().  The
-            // flag is sticky, so skipping the store when the window reports
-            // "alive" cannot lose a close request
-            if (glfwWindowShouldClose(this->window_handle))
-                this->should_close.store(true);
+            // The window's close request is raised on the main thread by
+            // the GLFW poll loop, which queries the window immediately
+            // after its event pump (see the constructor): GLFW window
+            // state may only be touched on the main thread, and reading
+            // it here would race the pump's writes.  The loop notices the
+            // flag through is_alive(); the swap below still paces this
+            // final frame
             glfwSwapInterval(true);
             glfwSwapBuffers(this->window_handle);
 

@@ -71,17 +71,18 @@ namespace lemon
     {
         auto buffer_type = this->buffer_type;
         auto pointer = this->pointer;
-        void*& mapped = this->mapped;
-
-        this->in_context->perform([=, &mapped]()
+        // Waited through completion: the task clears this buffer's map
+        // state, so it must not run after the buffer (or a concurrent
+        // re-map on the caller's thread) has moved on
+        this->in_context->perform([=, this]()
         {
-            if (mapped != nullptr)
+            if (this->mapped != nullptr)
             {
                 glBindBuffer(buffer_type, pointer);
                 glUnmapBuffer(buffer_type);
-                mapped = nullptr;
+                this->mapped = nullptr;
             }
-        });
+        }, true);
     }
 
     void gl_ssbo::put(void* data, int size)

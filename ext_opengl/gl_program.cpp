@@ -101,22 +101,28 @@ namespace lemon
 
     void gl_program::use()
     {
+        // The program name is captured by value: the task must not read
+        // this program's members when it runs, only the handle, since a
+        // queued task could otherwise observe a destroyed object
+        auto pointer = this->pointer;
         in_context->perform([=]()
         {
-            glUseProgram(this->pointer);
+            glUseProgram(pointer);
         });
     }
 
     void gl_program::set_float(const std::string& name, float value)
     {
         auto pointer = this->pointer;
-        in_context->perform([=]()
+        // Waited through completion: the miss is reported through this
+        // program's logger, so the task must not outlive the program
+        in_context->perform([=, this]()
         {
             GLint location = glGetUniformLocation(pointer, name.c_str());
             if (location >= 0)
                 glUniform1f(location, value);
             else
                 log.warn("Uniform '" + name + "' does not exist in this program");
-        });
+        }, true);
     }
 }
