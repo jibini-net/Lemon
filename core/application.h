@@ -67,22 +67,28 @@ namespace lemon
              */
             std::shared_ptr<context> app_context;
 
-            /**
-             * Choreography tasks (frame updates, allocation, invocation of
-             * queueing of graphical operations) are performed on this thread.
-             * This thread does not contain a graphical context, thus it does
-             * not perform any direct graphical calls.
-             * 
-             * @brief A dedicated thread for application frame rendering.
-             */
-            worker_thread app_thread;
-        
             std::shared_ptr<extension> ext;
 
             /**
              * @brief Application-management-specific logger instance.
              */
             logger log { "Application" };
+
+            /**
+             * Choreography tasks (frame updates, allocation, invocation of
+             * queueing of graphical operations) are performed on this thread.
+             * This thread does not contain a graphical context, thus it does
+             * not perform any direct graphical calls.
+             *
+             * Declared last so it is destroyed first: members are destroyed
+             * in reverse declaration order, and destroying this thread joins
+             * the running frame loop.  A loop still winding down may touch
+             * the context, the extension, and this logger, so all of them
+             * must outlive the join rather than only happening to do so.
+             * 
+             * @brief A dedicated thread for application frame rendering.
+             */
+            worker_thread app_thread;
 
         public:
             /**

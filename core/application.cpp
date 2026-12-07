@@ -111,8 +111,11 @@ namespace lemon
                     frame_count++;
                     auto time = high_res::now();
 
-                    // Calculate frame time (nano) and frames per second
-                    int frame_time = (int)delta_nano(time, last_time);
+                    // Calculate frame time (nano) and frames per second.
+                    // long long: a count of nanoseconds only fits in int for
+                    // deltas up to ~2.1s, and a longer hitch (a stall during
+                    // a resize, a breakpoint) would otherwise wrap negative
+                    long long frame_time = delta_nano(time, last_time);
                     double frames = 1000000000.0 / frame_time;
                     delta = (double)frame_time / 1000000000.0;
                     // Compare to current min/max values

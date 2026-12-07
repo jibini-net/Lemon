@@ -444,7 +444,27 @@ int main()
 
     lemon::application::main_thread.execute([]()
     {
-        static lemon::bootstrap app;
+        try
+        {
+            static lemon::bootstrap app;
+        } catch(const std::exception& ex)
+        {
+            // The guard which normally releases the parked main thread lives
+            // inside application::start(); if bootstrapping the application
+            // never reached (or never left) that loop, nothing else will
+            // release it and the process would hang here forever
+            auto error = ex.what();
+            log.error("Application failed to start: " + std::string(error));
+            // The release may already have run while a partially started
+            // application unwound; a closed worker needs no second one
+            if (!lemon::application::main_thread.is_closed())
+                lemon::application::main_thread.unpark();
+        } catch(...)
+        {
+            log.error("Application failed to start with a non-standard exception");
+            if (!lemon::application::main_thread.is_closed())
+                lemon::application::main_thread.unpark();
+        }
     });
 
     lemon::application::main_thread.park();

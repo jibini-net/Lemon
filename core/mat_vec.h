@@ -10,21 +10,15 @@ namespace lemon
     {
         float x, y;
 
-        vec2 operator +(vec2& other);
-        vec2 operator -(vec2& other);
-        vec2 operator *(float& scale);
-
-        /**
-         * @brief Performs a cross product with the provided vector.
-         * @return The resulting cross product vector.
-         */
-        vec2 cross(vec2& other);
+        vec2 operator +(const vec2& other) const;
+        vec2 operator -(const vec2& other) const;
+        vec2 operator *(float scale) const;
 
         /**
          * @brief Performs a dot product with the provided vector.
          * @return The resulting dot product value.
          */
-        float dot(vec2& other);
+        float dot(const vec2& other) const;
     };
     
     /**
@@ -35,21 +29,21 @@ namespace lemon
     {
         float z;
 
-        vec3 operator +(vec3& other);
-        vec3 operator -(vec3& other);
-        vec3 operator *(float& scale);
+        vec3 operator +(const vec3& other) const;
+        vec3 operator -(const vec3& other) const;
+        vec3 operator *(float scale) const;
 
         /**
          * @brief Performs a cross product with the provided vector.
          * @return The resulting cross product vector.
          */
-        vec3 cross(vec3& other);
+        vec3 cross(const vec3& other) const;
 
         /**
          * @brief Performs a dot product with the provided vector.
          * @return The resulting dot product value.
          */
-        float dot(vec3& other);
+        float dot(const vec3& other) const;
     };
     
     /**
@@ -60,21 +54,15 @@ namespace lemon
     {
         float w;
 
-        vec4 operator +(vec4& other);
-        vec4 operator -(vec4& other);
-        vec4 operator *(float& scale);
-
-        /**
-         * @brief Performs a cross product with the provided vector.
-         * @return The resulting cross product vector.
-         */
-        vec4 cross(vec4& other);
+        vec4 operator +(const vec4& other) const;
+        vec4 operator -(const vec4& other) const;
+        vec4 operator *(float scale) const;
 
         /**
          * @brief Performs a dot product with the provided vector.
          * @return The resulting dot product value.
          */
-        float dot(vec4& other);
+        float dot(const vec4& other) const;
     };
 
     /**
@@ -91,8 +79,18 @@ namespace lemon
             { 0.0f, 0.0f, 0.0f, 1.0f }
         };
 
-        vec4 operator *(mat4& other);
-        vec4 operator *(vec4& vec);
+        /**
+         * Composes this matrix with another; the true (untransposed) product
+         * is A * B, consistent with how the projection helpers and the
+         * shaders order their transformations.
+         */
+        mat4 operator *(const mat4& other) const;
+
+        /**
+         * Transforms a column vector by this matrix (the true, untransposed
+         * matrix), matching GLSL's M * vec convention.
+         */
+        vec4 operator *(const vec4& vec) const;
     };
 
     namespace mat

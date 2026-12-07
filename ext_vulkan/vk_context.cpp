@@ -552,6 +552,26 @@ namespace lemon
                 matched = true;
             }
 
+        // The render pass (and every program built against it) is created
+        // once against this format; a later recreation which re-selected a
+        // different one would leave the new images mismatched with them.
+        // Once chosen, keep the format as long as the surface still offers it
+        if (this->swapchain_format != VK_FORMAT_UNDEFINED)
+        {
+            matched = false;
+            for (auto format : formats)
+                if (format.format == this->swapchain_format)
+                {
+                    chosen = format;
+                    matched = true;
+                    break;
+                }
+            if (!matched)
+                this->log.warn("The swapchain format chosen at creation is no "
+                    "longer offered by the surface; the new images will not "
+                    "match the existing render pass");
+        }
+
         this->swapchain_format = chosen.format;
         this->swapchain_extent = capabilities.currentExtent;
         if (this->swapchain_extent.width == 0xFFFFFFFF)
