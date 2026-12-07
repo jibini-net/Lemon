@@ -1,5 +1,6 @@
 #include "logger.h"
 
+#include <climits>
 #include <ctime>
 #include <math.h>
 #include <mutex>
@@ -29,7 +30,9 @@ namespace lemon
 	int _field_divisor(int exponent)
 	{
 		int divisor = 1;
-		for (int i = 0; i < exponent; i++)
+		// The call sites never request more than 10^3, but the helper is
+		// generic: stop before the multiply could overflow rather than wrap
+		for (int i = 0; i < exponent && divisor <= INT_MAX / 10; i++)
 			divisor *= 10;
 		return divisor;
 	}

@@ -101,8 +101,17 @@ namespace lemon
             return;
         }
 
-        if (is_parked.exchange(true))
-            throw std::runtime_error("Cannot park a single worker thread more than once concurrently");
+        {
+            // Arm the flag inside the same critical section under which
+            // unpark() validates and releases it, so a release cannot slip
+            // between the check and the arm and be refused as misuse
+            std::lock_guard<std::mutex> lock(wake_mutex);
+
+            if (is_parked.load())
+                throw std::runtime_error("Cannot park a single worker thread more than once concurrently");
+
+            is_parked.store(true);
+        }
 
         thread_id.store(std::this_thread::get_id());
 
@@ -177,14 +186,14 @@ namespace lemon
 
             if (!is_parked.load())
             {
-                // Misuse: this releases a park which was never requested (or
-                // was already released).  Clearing the flag here would arm a
-                // landmine for the next park(): its loop would observe the
-                // cleared flag, exit immediately, and close the worker with
-                // no request of its own.  The request is refused with this
-                // logged instead
-                this->log.error("Method unpark() called before a corresponding "
-                    "call to park(); the request is ignored");
+                // Misuse: there is no parked thread to release, because
+                // park() was never entered, its wait was already released,
+                // or this worker has since closed.  Clearing the flag here
+                // would swallow the request, since park() re-arms it before
+                // waiting: a park expecting this release would then hang
+                this->log.error("Method unpark() found no parked thread to "
+                    "release (park() was never entered, its wait was already "
+                    "released, or the worker closed); the request is ignored");
                 return;
             }
 
@@ -294,17 +303,26 @@ namespace lemon
 
     worker_pool::~worker_pool()
     {
-        // Publish the close before touching the workers vector: an execute()
-        // which races this teardown would otherwise select from a shrinking
-        // vector (and take a modulo by zero once it is empty).  Callers on
-        // this side of the close get the same worker_closed signal a closed
-        // single worker produces
-        this->closed.store(true);
+        // Publish the close and move the vector out under the exclusive hold:
+        // an execute() which raced the close finishes its dispatch on a fully
+        // intact vector (its shared hold blocks this one), and any which
+        // arrives after gets the same worker_closed signal a closed single
+        // worker produces
+        std::vector<std::unique_ptr<worker_thread>> retiring;
+        {
+            std::unique_lock<std::shared_mutex> guard(this->pool_mutex);
 
-        for (auto& worker : workers)
+            this->closed.store(true);
+            retiring = std::move(this->workers);
+        }
+
+        // Joined with the lock dropped: a task drained by a retiring worker
+        // may still call execute(); it is refused by the published close
+        // rather than deadlocking on this join
+        for (auto& worker : retiring)
         {
             worker.reset();
         }
-        workers.clear();
+        retiring.clear();
     }
 }

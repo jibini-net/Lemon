@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -210,10 +211,12 @@ namespace lemon
          * This is safe to call from any thread, whether or not the worker
          * thread created the parked thread itself.
          *
-         * Calling this before the worker has parked (or twice for a single
-         * park) is misuse: the request is logged and ignored, since clearing
-         * the park state with no parked thread would let the next park()
-         * exit and close the worker with no release request of its own.
+         * Calling this with no parked thread to release (before the worker
+         * has parked, twice for a single park, or after the worker closed)
+         * is misuse: the request is logged and ignored.  Silently clearing
+         * the state instead would swallow the request, since park() re-arms
+         * its flag before waiting: a park which was expecting this release
+         * would then hang forever.
          *
          * @brief Releases a parked thread so that park() will return.
          */
@@ -302,14 +305,29 @@ namespace lemon
         std::atomic<unsigned> round_robin;
 
         /**
-         * Published by ~worker_pool before it starts releasing its workers.
-         * execute() refuses with worker_closed once this is set, so a caller
-         * racing the teardown never indexes (or takes a modulo by) a workers
-         * vector which is being emptied underneath it.
+         * Published by ~worker_pool, under pool_mutex, before it starts
+         * releasing its workers.  execute() checks it under a shared hold of
+         * that same mutex and stays holding the hold until the task is queued,
+         * so a caller racing the teardown either completes its dispatch on a
+         * fully intact workers vector or gets refused with worker_closed; it
+         * can never read or index a vector being emptied (or take a modulo
+         * by zero once empty).
          *
          * @brief Set once this pool has stopped accepting tasks.
          */
         std::atomic<bool> closed { false };
+
+        /**
+         * Guards the workers vector against the destructor's teardown.
+         * execute() keeps a shared hold across the closed check and the
+         * dispatch; ~worker_pool takes the exclusive hold to publish the
+         * close and move the vector out, then releases the workers with the
+         * lock dropped so draining tasks may still call (and be refused by)
+         * execute() without deadlocking the join.
+         *
+         * @brief Synchronizes task dispatch against pool teardown.
+         */
+        std::shared_mutex pool_mutex;
 
         /**
          * @brief A logger instance for log messages related to this class.
@@ -362,6 +380,11 @@ namespace lemon
         template <typename F>
         void execute(F&& task)
         {
+            // The shared hold covers the closed check and the dispatch: the
+            // destructor cannot publish the close or empty the vector while
+            // either is in progress
+            std::shared_lock<std::shared_mutex> guard(this->pool_mutex);
+
             if (this->closed.load())
                 throw worker_closed();
 
