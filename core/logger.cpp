@@ -1,5 +1,6 @@
 #include "logger.h"
 
+#include <climits>
 #include <ctime>
 #include <math.h>
 #include <mutex>
@@ -14,6 +15,26 @@ namespace lemon
 	{
 		static std::mutex mutex;
 		return mutex;
+	}
+
+	/**
+	 * Computes 10^exponent as an integer for splitting date and time fields.
+	 * A repeated field token (more digits than the field carries) requests a
+	 * negative exponent; the answer there is a fraction, and converting that
+	 * through (int)pow() yields zero - a division by zero which crashes the
+	 * process.  Any non-positive exponent therefore uses a divisor of one,
+	 * which prints the whole remaining field, and the integer loop avoids
+	 * the floating-point truncation which could otherwise drop or duplicate
+	 * digits (100 / (int)pow(10, 2.9999...) style failures).
+	 */
+	int _field_divisor(int exponent)
+	{
+		int divisor = 1;
+		// The call sites never request more than 10^3, but the helper is
+		// generic: stop before the multiply could overflow rather than wrap
+		for (int i = 0; i < exponent && divisor <= INT_MAX / 10; i++)
+			divisor *= 10;
+		return divisor;
 	}
 
 	logger::logger(std::string pattern, std::string name)
@@ -31,6 +52,13 @@ namespace lemon
 	 */
 	void print(std::string message, int width, bool left_justify)
 	{
+		// Cap the field width: the padding loop below is unbounded, and a
+		// pattern which requests an absurd width would flood the output
+		// (or spin for minutes) rather than fail; no sane pattern needs
+		// a field wider than this
+		if (width > 256)
+			width = 256;
+
 		// If left justified, print the message first
 		if (!left_justify)
 			std::cout << message.substr(0, width == 0 ? message.length() : width);
@@ -58,8 +86,14 @@ namespace lemon
 		// Track powers of ten for number printing
 		int num_digits_accum = 0;
 
-		// Localize the date/time
-		auto date_time = localtime(&now_c);
+		// Localize the date/time (thread-safe)
+		struct tm date_tm;
+#if defined(_WIN32)
+		localtime_s(&date_tm, &now_c);
+#else
+		localtime_r(&now_c, &date_tm);
+#endif
+		auto date_time = &date_tm;
 
 		// Store the last command character and numerical digit
 		char prev_command = ' ';
@@ -82,7 +116,12 @@ namespace lemon
 					num_digit_count = 0;
 
 					now_c = time(nullptr);
-					date_time = localtime(&now_c);
+#if defined(_WIN32)
+					localtime_s(&date_tm, &now_c);
+#else
+					localtime_r(&now_c, &date_tm);
+#endif
+					date_time = &date_tm;
 
 					date_time->tm_year += 1900;
 					date_time->tm_mon += 1;
@@ -91,29 +130,29 @@ namespace lemon
 				switch (c)
 				{
 				case 'y':
-					std::cout << date_time->tm_year / (int)pow(10, 3 - num_digit_count);
-					date_time->tm_year %= (int)pow(10, 3 - num_digit_count);
+					std::cout << date_time->tm_year / _field_divisor(3 - num_digit_count);
+					date_time->tm_year %= _field_divisor(3 - num_digit_count);
 					break;
 				case 'M':
-					std::cout << date_time->tm_mon / (int)pow(10, 1 - num_digit_count);
-					date_time->tm_mon %= (int)pow(10, 1 - num_digit_count);
+					std::cout << date_time->tm_mon / _field_divisor(1 - num_digit_count);
+					date_time->tm_mon %= _field_divisor(1 - num_digit_count);
 					break;
 				case 'd':
-					std::cout << date_time->tm_mday / (int)pow(10, 1 - num_digit_count);
-					date_time->tm_mday %= (int)pow(10, 1 - num_digit_count);
+					std::cout << date_time->tm_mday / _field_divisor(1 - num_digit_count);
+					date_time->tm_mday %= _field_divisor(1 - num_digit_count);
 					break;
 
 				case 'h':
-					std::cout << date_time->tm_hour / (int)pow(10, 1 - num_digit_count);
-					date_time->tm_hour %= (int)pow(10, 1 - num_digit_count);
+					std::cout << date_time->tm_hour / _field_divisor(1 - num_digit_count);
+					date_time->tm_hour %= _field_divisor(1 - num_digit_count);
 					break;
 				case 'm':
-					std::cout << date_time->tm_min / (int)pow(10, 1 - num_digit_count);
-					date_time->tm_min %= (int)pow(10, 1 - num_digit_count);
+					std::cout << date_time->tm_min / _field_divisor(1 - num_digit_count);
+					date_time->tm_min %= _field_divisor(1 - num_digit_count);
 					break;
 				case 's':
-					std::cout << date_time->tm_sec / (int)pow(10, 1 - num_digit_count);
-					date_time->tm_sec %= (int)pow(10, 1 - num_digit_count);
+					std::cout << date_time->tm_sec / _field_divisor(1 - num_digit_count);
+					date_time->tm_sec %= _field_divisor(1 - num_digit_count);
 					break;
 
 				case '}' :
@@ -170,8 +209,14 @@ namespace lemon
 				case '7':
 				case '8':
 				case '9':
-					num_digits_accum *= 10;
-					num_digits_accum += c - '0';
+					// Clamped before accumulating: an unbounded digit run
+					// in the pattern would overflow this signed counter
+					// (undefined behavior), and print() caps field widths
+					// at this same limit regardless
+					if (num_digits_accum <= 256)
+						num_digits_accum = num_digits_accum * 10 + (c - '0');
+					if (num_digits_accum > 256)
+						num_digits_accum = 256;
 					break;
 
 				default:

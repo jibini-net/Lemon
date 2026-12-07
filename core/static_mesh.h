@@ -2,7 +2,9 @@
 
 #include "mat_vec.h"
 
-#define MESH_BLOCK_SIZE 65568 * 3
+// Parenthesized: as a bare expression (65568 * 3) any arithmetic around a
+// use site rebinds the operators (e.g. SIZE * MESH_BLOCK_SIZE / 2 != intended)
+#define MESH_BLOCK_SIZE (65568 * 3)
 #define MESH_MAX_BODIES 2048
 
 namespace lemon
@@ -65,6 +67,11 @@ namespace lemon
         /**
          * How many vertices are held in this vertex buffer.  The vertex shader will
          * be invoked this many times.  This is also the size of the vertex array.
+         *
+         * Note: this field is part of the GPU-side buffer layout, kept in sync
+         * with the render_data block header in the shaders; it is informational
+         * only today, since every draw currently covers a full block.  Do not
+         * remove it: the vertex array must stay 16-byte aligned.
          */
         unsigned int num_vertices = MESH_BLOCK_SIZE;
         float __padding[3];

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include "context.h"
@@ -36,6 +37,13 @@ namespace lemon
     {
         private:
             /**
+             * Tracks how many application instances are currently running.
+             * When the last active application finishes, the parked main
+             * thread (if any) is released so that the process can exit.
+             */
+            inline static std::atomic<int> active_applications { 0 };
+
+            /**
              * This function will hang until the application dies.  It is the
              * primary application loop which invokes rendering, updates, and
              * graphical context updates (buffer swap, buffer clearing, etc.).
@@ -59,16 +67,6 @@ namespace lemon
              */
             std::shared_ptr<context> app_context;
 
-            /**
-             * Choreography tasks (frame updates, allocation, invocation of
-             * queueing of graphical operations) are performed on this thread.
-             * This thread does not contain a graphical context, thus it does
-             * not perform any direct graphical calls.
-             * 
-             * @brief A dedicated thread for application frame rendering.
-             */
-            worker_thread app_thread;
-        
             std::shared_ptr<extension> ext;
 
             /**
@@ -76,8 +74,37 @@ namespace lemon
              */
             logger log { "Application" };
 
+            /**
+             * Choreography tasks (frame updates, allocation, invocation of
+             * queueing of graphical operations) are performed on this thread.
+             * This thread does not contain a graphical context, thus it does
+             * not perform any direct graphical calls.
+             *
+             * Declared last so it is destroyed first: members are destroyed
+             * in reverse declaration order, and destroying this thread joins
+             * the running frame loop.  A loop still winding down may touch
+             * the context, the extension, and this logger, so all of them
+             * must outlive the join rather than only happening to do so.
+             * 
+             * @brief A dedicated thread for application frame rendering.
+             */
+            worker_thread app_thread;
+
         public:
+            /**
+             * Worker thread for queuing and executing tasks on the main
+             * thread.  The main thread parks its execution inside this
+             * worker thread, servicing operations (such as windowing tasks)
+             * which must run on the main thread.  The parked main thread is
+             * released once the last active application finishes.
+             *
+             * @brief Worker thread which owns the parked main thread.
+             */
+            static worker_thread main_thread;
+
             application(std::shared_ptr<extension> ext);
+
+            virtual ~application();
 
             virtual void setup()
             { }

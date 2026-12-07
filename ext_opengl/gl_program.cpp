@@ -20,10 +20,27 @@ namespace lemon
 
     gl_program::~gl_program()
     {
-        in_context->perform([&]()
+        // Wrapped because this destructor is implicitly noexcept and the call
+        // below rethrows on the caller's thread whatever the task threw: a
+        // program deletion which fails would end the process in std::terminate
+        // part-way through a shutdown which is already unwinding.  The resource
+        // keeps the context alive through a shared_ptr, so this worker cannot be
+        // closed under it; the transport itself is the hazard
+        try
         {
-            glDeleteProgram(this->pointer);
-        }, true);
+            in_context->perform([&]()
+            {
+                glDeleteProgram(this->pointer);
+            }, true);
+        } catch(const std::exception& ex)
+        {
+            auto error = ex.what();
+            this->log.error("Could not delete the shader program on the context "
+                "thread: " + std::string(error));
+        } catch(...)
+        {
+            this->log.error("Exception while deleting the shader program on the context thread");
+        }
     }
 
     void gl_program::_attach(GLenum type, std::string source, std::string name)
@@ -57,10 +74,55 @@ namespace lemon
     void gl_program::_link()
     {
         glLinkProgram(this->pointer);
+
+        // Drivers do not report link failures on their own; without this
+        // check a failed link only shows up later as "uniform does not
+        // exist" warnings from every uniform lookup on the program
+        GLint success;
+        glGetProgramiv(this->pointer, GL_LINK_STATUS, &success);
+
+        if (!success)
+        {
+            GLint max_length;
+            glGetProgramiv(this->pointer, GL_INFO_LOG_LENGTH, &max_length);
+
+            std::vector<GLchar> info_log(max_length);
+            glGetProgramInfoLog(this->pointer, max_length, &max_length, &info_log[0]);
+
+            log.error("SHADER PROGRAM LINK ERROR:\n" + (std::string)info_log.data() + "\n");
+        } else
+            log.info("Shader program linked with no error messages");
     }
 
     void gl_program::_use()
     {
         glUseProgram(this->pointer);
+    }
+
+    void gl_program::use()
+    {
+        // The program name is captured by value: the task must not read
+        // this program's members when it runs, only the handle, since a
+        // queued task could otherwise observe a destroyed object
+        auto pointer = this->pointer;
+        in_context->perform([=]()
+        {
+            glUseProgram(pointer);
+        });
+    }
+
+    void gl_program::set_float(const std::string& name, float value)
+    {
+        auto pointer = this->pointer;
+        // Waited through completion: the miss is reported through this
+        // program's logger, so the task must not outlive the program
+        in_context->perform([=, this]()
+        {
+            GLint location = glGetUniformLocation(pointer, name.c_str());
+            if (location >= 0)
+                glUniform1f(location, value);
+            else
+                log.warn("Uniform '" + name + "' does not exist in this program");
+        }, true);
     }
 }

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <mutex>
+#include <stdexcept>
 
 namespace lemon
 {
@@ -37,7 +39,24 @@ namespace lemon
             deque_node<T>* last = head;
 
             std::mutex mutex;
-        
+
+        public:
+            ~deque()
+            {
+                std::lock_guard<std::mutex> lock(this->mutex);
+
+                while (head->next != nullptr)
+                {
+                    auto d = head->next;
+                    head->next = d->next;
+                    delete d;
+                }
+                delete head;
+                head = nullptr;
+                last = nullptr;
+                len = 0;
+            }
+
         private:
             void _add(T element)
             {
@@ -60,6 +79,9 @@ namespace lemon
 
             T _poll()
             {
+                if (head->next == nullptr)
+                    throw std::runtime_error("Cannot poll from an empty deque");
+
                 T val = head->next->data;
                 auto d = head->next;
                 head->next = head->next->next;
@@ -126,7 +148,12 @@ namespace lemon
                 return this->len;
             }
 
-            void consume(std::function<void(T)> consumer)
+            /**
+             * @brief Drains the queue, invoking the provided callable with
+             *      each element in queue order.
+             */
+            template <typename C>
+            void consume(C&& consumer)
             {
                 std::lock_guard<std::mutex> lock(this->mutex);
 

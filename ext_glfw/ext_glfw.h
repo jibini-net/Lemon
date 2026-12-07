@@ -6,7 +6,7 @@
 
 #include "core/context.h"
 #include "core/logger.h"
-#include "core/bootstrap.h"
+#include "core/application.h"
 
 namespace lemon
 {
@@ -31,6 +31,30 @@ namespace lemon
              * @brief Tracks the number of contexts managed under GLFW.
              */
             static std::atomic<int> context_count;
+
+            /**
+             * Registers a callback which the GLFW poll loop runs on the main
+             * thread immediately after glfwPollEvents pumps window-system
+             * events.  Window state which the pump updates - the close
+             * request, for example - must be observed from here rather than
+             * from a context thread: GLFW window state may only be touched
+             * on the main thread, and reading it from another thread races
+             * the pump's writes.
+             *
+             * @brief Registers a main-thread post-pump callback.
+             * @param poll Callback to run after each event pump.
+             * @return A key which identifies this registration for removal.
+             */
+            static int add_close_poll(std::function<void()> poll);
+
+            /**
+             * Removes a registration reported by add_close_poll().  The
+             * callback never runs again once this returns.
+             *
+             * @brief Removes a post-pump callback from the poll loop.
+             * @param key The key reported when the callback was registered.
+             */
+            static void remove_close_poll(int key);
 
             /**
              * @brief Constructs a new GLFW context object.

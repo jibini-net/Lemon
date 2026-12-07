@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "GL/glew.h"
 #include "GLFW/glfw3.h"
 
@@ -26,6 +28,13 @@ namespace lemon
         GLFWwindow* window_handle = nullptr;
 
         /**
+         * @brief Registration key for this window's close-request poll,
+         *      which the GLFW poll loop runs on the main thread (see
+         *      glfw_context::add_close_poll).
+         */
+        int close_poll_key = -1;
+
+        /**
          * @brief OpenGL-context-specific logger instance.
          */
         logger log { "OpenGL" };
@@ -33,7 +42,7 @@ namespace lemon
         /**
          * @brief A static flag of whether this context should close.
          */
-        bool should_close = false;
+        std::atomic<bool> should_close { false };
     
     public:
         /**
@@ -55,6 +64,11 @@ namespace lemon
          * @brief Updates the context, swaps the framebuffer, and polls input.
          */
         void update();
+
+        /**
+         * @brief Draws vertex_count vertices with the current program/state.
+         */
+        void draw(unsigned int vertex_count);
 
         /**
          * @brief Checks whether this context is currently alive.

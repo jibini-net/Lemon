@@ -27,12 +27,12 @@ namespace lemon
 
             ~gl_ssbo();
 
-            void* map(bool read, bool write);
+            void* map(bool read, bool write) override;
 
-            void unmap();
+            void unmap() override;
 
-            void put(void* data, int size);
+            void put(void* data, int size) override;
 
-            void bind_base();
+            void bind_base() override;
     };
 }

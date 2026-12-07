@@ -53,6 +53,12 @@ namespace lemon
         
         public:
             /**
+             * @brief Destructor allowing safe deletion through a base-class
+             *      pointer to this polymorphic class.
+             */
+            virtual ~context() = default;
+
+            /**
              * Enqueues a context-related task to be performed on the context's
              * dedicated thread.  This method's implementation must be thread-
              * safe (such that multiple threads may enqueue tasks for execution
@@ -78,6 +84,18 @@ namespace lemon
              * @brief Updates the context, swaps the framebuffer, and polls input.
              */
             virtual void update()
+            { }
+
+            /**
+             * Enqueues a draw of the given number of vertices using the most
+             * recently bound program and shader buffers.  The backend reads
+             * vertex data from the bound shader buffers (vertex pulling), so
+             * no vertex arrays or attribtue bindings are involved.
+             * 
+             * @brief Draws vertex_count vertices with the current pipeline.
+             * @param vertex_count Number of vertices to draw.
+             */
+            virtual void draw(unsigned int vertex_count)
             { }
 
             /**
