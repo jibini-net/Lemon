@@ -22,10 +22,13 @@ namespace lemon
             in_context->perform([&]()
             {
                 // The frame still being recorded may already bind this
-                // buffer's descriptor set; vkDeviceWaitIdle cannot retire
-                // commands which were only recorded, not submitted, so the
-                // in-progress frame is discarded before its storage goes
-                this->vk_ctx->abort_open_frame();
+                // buffer's descriptor set.  Finish (submit and present)
+                // that frame rather than discarding it: an acquired
+                // swapchain image which is never presented strands in the
+                // chain, and later acquires eventually block forever.
+                // vkDeviceWaitIdle cannot retire commands which were only
+                // recorded, not submitted, so the submit must come first
+                this->vk_ctx->finish_open_frame();
 
                 // The frame ring can still hold submitted frames binding
                 // this buffer; nothing may be destroyed until they finish
@@ -66,6 +69,13 @@ namespace lemon
                 return;
             }
 
+            // Drain the GPU before handing out the mapping: a frame in the
+            // ring may still be reading this storage, and host writes
+            // through the mapping would race those shader reads (the same
+            // reason put() drains before uploading)
+            vk_check(vkDeviceWaitIdle(this->vk_ctx->get_device()),
+                "vkDeviceWaitIdle (buffer map)");
+
             // The mapping is established at allocation and host-coherent,
             // so map/unmap are trivial here
             result = this->mapped;
@@ -84,6 +94,16 @@ namespace lemon
     {
         this->in_context->perform([&]()
         {
+            // A growing put() replaces storage which the frame currently
+            // being recorded may already reference; finish (submit and
+            // present) that frame first so it uses the old storage safely,
+            // the drain below covers it too, and the image it acquired is
+            // released for the next frame
+            if (this->buffer != VK_NULL_HANDLE
+                && (VkDeviceSize)size > this->size
+                && this->vk_ctx->is_frame_open())
+                this->vk_ctx->finish_open_frame();
+
             // The frame ring provides no synchronization for host writes,
             // so drain the GPU before overwriting (or reallocating) storage
             // a recently-submitted frame may still be reading.  Fine for
@@ -142,9 +162,11 @@ namespace lemon
 
         // Replacing an allocated buffer's storage can strand a descriptor
         // set already bound into the frame the context is currently
-        // recording, which would then reference a destroyed VkBuffer;
-        // refuse the resize while a frame is open.  A first allocation is
-        // safe: no frame can reference storage which did not exist yet
+        // recording, which would then reference a destroyed VkBuffer.
+        // put() finishes that frame before reaching this path, so this
+        // check is a backstop for any other caller: a first allocation is
+        // safe (no frame can reference storage which did not exist yet),
+        // and any other resize attempt against an open frame is refused
         if (this->buffer != VK_NULL_HANDLE && this->vk_ctx->is_frame_open())
         {
             this->log.error("Cannot resize a Vulkan shader buffer while a "
@@ -190,10 +212,6 @@ namespace lemon
 
     void vk_ssbo::_destroy_storage()
     {
-        // Any descriptor set built on this storage is stale once it is gone;
-        // it is rebuilt against the new buffer (or refused) by bind_base
-        this->set = VK_NULL_HANDLE;
-
         if (this->mapped != nullptr)
         {
             vkUnmapMemory(this->vk_ctx->get_device(), this->memory);
@@ -212,8 +230,15 @@ namespace lemon
             this->buffer = VK_NULL_HANDLE;
         }
 
-        // Descriptor sets are reclaimed with the context's descriptor pool;
-        // only the stale handle needs clearing here
-        this->set = VK_NULL_HANDLE;
+        // The set references the storage above, so release it once the
+        // storage is gone and no submitted frame can read it (callers
+        // drain the device first).  Sets are carved from the context's
+        // pool with a fixed budget: never returning them strands one per
+        // reallocation until allocation fails permanently
+        if (this->set != VK_NULL_HANDLE)
+        {
+            this->vk_ctx->free_descriptor_set(this->set);
+            this->set = VK_NULL_HANDLE;
+        }
     }
 }

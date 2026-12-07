@@ -48,6 +48,13 @@ namespace lemon
         GLFWwindow* window_handle = nullptr;
 
         /**
+         * @brief Registration key for this window's close-request poll,
+         *      which the GLFW poll loop runs on the main thread (see
+         *      glfw_context::add_close_poll).
+         */
+        int close_poll_key = -1;
+
+        /**
          * @brief Vulkan-context-specific logger instance.
          */
         logger log { "Vulkan" };
@@ -201,12 +208,38 @@ namespace lemon
 
         /**
          * @brief Ends the in-progress frame's recording without submitting
-         *      or presenting it, so resources it already referenced can be
-         *      destroyed safely.  Must be called from the context thread.
-         *      The skipped frame simply never reaches the presentation
-         *      engine; its swapchain image is reacquired next frame.
+         *      or presenting it.  Only for context teardown, where the
+         *      swapchain itself is about to be destroyed so the acquired
+         *      image never needs to be released back to the presentation
+         *      engine.  Resources must instead finish their frames (see
+         *      finish_open_frame): a swapchain image may only be reacquired
+         *      after it has been presented, and stranded images eventually
+         *      block every later acquire forever.  Must be called from the
+         *      context thread.
          */
         void abort_open_frame();
+
+        /**
+         * @brief Submits and presents the in-progress frame, if one is open.
+         *
+         * Resource destructors call this before destroying objects the open
+         * frame's recording may already reference: the recording is retired
+         * by submission (vkDeviceWaitIdle then covers it), and the swapchain
+         * image it was recording into is released back to the presentation
+         * engine so the next acquire can take it.  Must be called from the
+         * context thread.
+         */
+        void finish_open_frame();
+
+        /**
+         * @brief Releases a descriptor set previously returned by
+         *      allocate_descriptor_set().  Called from the context thread
+         *      when a buffer's storage is replaced or destroyed; skipping
+         *      this permanently strands the set, and the context's
+         *      descriptor pool has a fixed set budget which exhausted
+         *      allocations would then fail forever.
+         */
+        void free_descriptor_set(VkDescriptorSet set);
 
         /**
          * @brief The pipeline layout shared by all programs of this context.

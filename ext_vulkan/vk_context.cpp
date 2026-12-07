@@ -39,6 +39,15 @@ namespace lemon
 
             vk_check(glfwCreateWindowSurface(this->instance, this->window_handle,
                 NULL, &this->surface), "glfwCreateWindowSurface");
+
+            // The window's close request is observed on the main thread by
+            // the GLFW poll loop, immediately after the pump which updates
+            // it; this context's thread never queries GLFW window state
+            this->close_poll_key = glfw_context::add_close_poll([this]()
+            {
+                if (glfwWindowShouldClose(this->window_handle))
+                    this->should_close.store(true);
+            });
         });
 
         // Build the device, swapchain, and frame state on the context thread
@@ -141,8 +150,12 @@ namespace lemon
         // instead of finishing the shutdown
         try
         {
-            application::main_thread.execute_wait([=]()
+            application::main_thread.execute_wait([=, this]()
             {
+                // Stop polling the window's state in the same main-thread
+                // task which destroys the handle: no poll can query the
+                // window after this point
+                glfw_context::remove_close_poll(this->close_poll_key);
                 glfwDestroyWindow(window_handle);
             });
         } catch(const std::exception& ex)
@@ -175,13 +188,12 @@ namespace lemon
         {
             this->_end_and_present_frame();
 
-            // Only ever raise the flag here; writing false back (as a full
-            // load-or-store would) could clobber a concurrent kill().  The
-            // flag is sticky, so skipping the store when the window reports
-            // "alive" cannot lose a close request
-            if (glfwWindowShouldClose(this->window_handle))
-                this->should_close.store(true);
-
+            // The window's close request is raised on the main thread by
+            // the GLFW poll loop, which queries the window immediately
+            // after its event pump (see the constructor): GLFW window state
+            // may only be touched on the main thread, and reading it here
+            // would race the pump's writes.  The flag only ever rises, so
+            // this check can never clobber a concurrent kill()
             if (this->should_close.load())
                 return;
 
@@ -873,6 +885,10 @@ namespace lemon
 
         VkDescriptorPoolCreateInfo pool_info {};
         pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        // Sets are released with vkFreeDescriptorSets when their buffer is
+        // destroyed; without this flag the pool may not free them
+        // individually and the 4096-set budget permanently exhausts
+        pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         pool_info.maxSets = 4096;
         pool_info.poolSizeCount = 1;
         pool_info.pPoolSizes = &pool_size;
@@ -1039,11 +1055,13 @@ namespace lemon
         if (!this->frame_open)
             return;
 
-        // The recording may already bind descriptor sets for resources
-        // being destroyed; end the render pass and command buffer without
-        // submitting.  The slot's command buffer was last submitted a full
-        // cycle ago and its fence was waited at that slot's begin, so it is
-        // not pending and may be reset and re-recorded next frame
+        // Teardown only: the recording may already reference resources being
+        // destroyed, and the swapchain itself goes away next, so the image
+        // this frame was recording into never needs presenting.  Resources
+        // which are destroyed while the chain is alive must instead use
+        // finish_open_frame: an acquired image which is never presented
+        // strands in the swapchain, and later acquires eventually block
+        // forever (this is how the frame loop deadlocked)
         auto command_buffer = this->command_buffers[this->current_frame];
 
         if (this->recording)
@@ -1057,8 +1075,32 @@ namespace lemon
         }
         this->frame_open = false;
 
-        this->log.debug("Discarded the in-progress Vulkan frame; a resource "
-            "referenced by its recording is being destroyed");
+        this->log.debug("Discarded the in-progress Vulkan frame during teardown");
+    }
+
+    void vk_context::finish_open_frame()
+    {
+        if (!this->frame_open)
+            return;
+
+        // Submit and present the in-progress frame rather than discarding
+        // it: every image acquired from the swapchain must be presented
+        // exactly once before the next acquire, and the submitted recording
+        // becomes safe to destroy referenced objects against once the
+        // caller's vkDeviceWaitIdle retires it
+        this->_end_and_present_frame();
+    }
+
+    void vk_context::free_descriptor_set(VkDescriptorSet set)
+    {
+        if (set == VK_NULL_HANDLE || this->descriptor_pool == VK_NULL_HANDLE)
+            return;
+
+        auto freed = vkFreeDescriptorSets(this->device, this->descriptor_pool,
+            1, &set);
+        if (freed != VK_SUCCESS)
+            this->log.warn("vkFreeDescriptorSets failed while releasing a "
+                "buffer's descriptor set");
     }
 
     void vk_context::_end_and_present_frame()

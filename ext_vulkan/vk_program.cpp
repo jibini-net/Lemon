@@ -33,6 +33,15 @@ namespace lemon
         {
             in_context->perform([&]()
             {
+                // The frame being recorded may already bind this pipeline;
+                // finish (submit and present) it so the recording becomes
+                // submitted work - which the drain below retires - and the
+                // swapchain image it holds is released rather than stranded
+                this->vk_ctx->finish_open_frame();
+
+                // Pipelines and shader modules may be referenced by
+                // in-flight command buffers; nothing is destroyed until
+                // the device is idle
                 vkDeviceWaitIdle(this->vk_ctx->get_device());
 
                 if (this->pipeline != VK_NULL_HANDLE)

@@ -1,9 +1,45 @@
 #include "ext_glfw.h"
 
+#include <map>
+
 namespace lemon
 {
     // Initialize static context counter
     std::atomic<int> glfw_context::context_count(0);
+
+    // Registry for post-pump window state observers (see add_close_poll)
+    std::mutex& _close_poll_mutex()
+    {
+        // Deliberately leaked, like the GLFW error logger: the polling
+        // loop outlives the contexts which registered and may still reach
+        // the registry during static teardown, after any function-local
+        // static would already be destroyed
+        static std::mutex* mutex = new std::mutex();
+        return *mutex;
+    }
+
+    std::map<int, std::function<void()> >& _close_poll_registry()
+    {
+        static std::map<int, std::function<void()> >* registry =
+            new std::map<int, std::function<void()> >();
+        return *registry;
+    }
+
+    int glfw_context::add_close_poll(std::function<void()> poll)
+    {
+        static std::atomic<int> next_key { 0 };
+        auto key = next_key.fetch_add(1);
+
+        std::lock_guard<std::mutex> lock(_close_poll_mutex());
+        _close_poll_registry()[key] = std::move(poll);
+        return key;
+    }
+
+    void glfw_context::remove_close_poll(int key)
+    {
+        std::lock_guard<std::mutex> lock(_close_poll_mutex());
+        _close_poll_registry().erase(key);
+    }
 
     glfw_context::glfw_context() : context()
     {
@@ -50,7 +86,32 @@ namespace lemon
                     {
                         try
                         {
-                            application::main_thread.execute_wait(::glfwPollEvents);
+                            application::main_thread.execute_wait([]()
+                            {
+                                ::glfwPollEvents();
+
+                                // Window state which the pump updates (the
+                                // close request, for example) is observed
+                                // here, on the main thread which owns it and
+                                // immediately after the pump which writes
+                                // it, so context threads never touch GLFW
+                                // window state or race these writes
+                                std::lock_guard<std::mutex> lock(_close_poll_mutex());
+                                for (auto& entry : _close_poll_registry())
+                                {
+                                    try
+                                    {
+                                        entry.second();
+                                    } catch(...)
+                                    {
+                                        // A failing observer must not stop
+                                        // the pump or the other observers
+                                        static logger* poll_log = new logger("GLFW Polling");
+                                        poll_log->error("A window state poll callback "
+                                            "threw; it was skipped");
+                                    }
+                                }
+                            });
                         } catch(const worker_closed& ex)
                         {
                             auto error = ex.what();
